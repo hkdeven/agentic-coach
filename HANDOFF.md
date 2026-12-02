@@ -1,5 +1,19 @@
 # agentic-coach handoff
 
+## 2026-12-02: 1.6.0, tokens by model on the Overview
+
+Asked by Deven: total tokens per model and average tokens per model for the selected period; he approved layout A (`docs/mockups/ModelTokensA.dc.html`, laptop board).
+
+Done on branch `feat/model-tokens` (worktree `~/Code/Personal/.worktrees/coach-model-tokens`), pushed, no pull request yet:
+- By model spans the whole row of the Overview's lower area, with a legend, and the columns Tokens (with a split bar), Avg per call and Avg per session. An opened row shows "Where the tokens went" beside "Where the errors were".
+- Feed: each `models` row gains `tokens`, `token_split`, `sessions`, `avg_session_tokens`, `calls`, `call_tokens`, `avg_call_tokens`, `calls_since` (docs/LIVE-FEED.md). Calls per model are a new counter, so the live cache is version 9 and rebuilds once.
+- A model with a list price and any tokens now always has a row (before, one costing under a hundredth of a cent had none), so the rows' tokens add up to the period's.
+- Version 1.6.0 in plugin.json, marketplace.json and the menu bar app's Info.plist (asked for as 1.5.0, but main was already at 1.5.1).
+
+Not built, as told: the extra-wide layout (the page still stops at 1320px), the "No model use in this period" card, options B and C.
+
+Known limits: a model with no list price (fast mode included) has no row, so its tokens are in the period total only; the page does not say so.
+
 ## 2026-11-27: 1.5.1, tip and totals format
 
 Asked by Deven: drop cost figures and the session/turn/time tag from every daily and weekly tip; show totals as a list, one item per total.

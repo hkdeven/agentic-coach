@@ -80,7 +80,7 @@ The reports are written to the same folder either way.
 
 After every recap the plugin rebuilds one page from your reports:
 
-- 🧭 **Overview:** cost, calls, sessions and tokens for Today, 7 days, 30 days or All time, with a spend graph, first-try edits, cache hit rate, corrections, spend by activity, by model (with each model's errors and rework), Claude's time estimates against the actual time by model, projects, MCP servers, the sessions running now and your plan limits. See [What the Overview shows](LIVE-FEED.md#what-the-overview-shows).
+- 🧭 **Overview:** cost, calls, sessions and tokens for Today, 7 days, 30 days or All time, with a spend graph, first-try edits, cache hit rate, corrections, spend by activity, by model (with each model's tokens, average tokens per call and per session, errors and rework), Claude's time estimates against the actual time by model, projects, MCP servers, the sessions running now and your plan limits. See [What the Overview shows](LIVE-FEED.md#what-the-overview-shows).
 - ☀️ **Today:** the latest daily items, each with its evidence, the session facts and detector findings behind it, and the one thing to do today.
 - 📆 **This week:** the latest weekly review, with each proposed change ready to copy.
 - 💵 **Cost:** what your tokens would cost at API list prices for Today, 7 days, 30 days or All time: the totals, a split by model, project or main session against subagents, a cost graph, the top sessions and the cost by token type. See [Cost](#cost).

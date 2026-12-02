@@ -1818,16 +1818,38 @@ def model_rows():
          "redone_edits": 44, "corrections": 21, "where_most": "Testing, Debugging, Coding",
          "where": [{"name": "Bash", "kind": "tool", "errors": 58, "redone_edits": 31, "corrections": 6},
                    {"name": "Edit", "kind": "tool", "errors": 17, "redone_edits": 13, "corrections": 9},
-                   {"name": "zoho-crm", "kind": "mcp", "errors": 3, "redone_edits": 0, "corrections": 4}]},
+                   {"name": "zoho-crm", "kind": "mcp", "errors": 3, "redone_edits": 0, "corrections": 4}],
+         "tokens": 6200000000,
+         "token_split": {"input": 31000000, "output": 74000000, "cache_read": 5704000000,
+                         "cache_write": 391000000},
+         "sessions": 71, "avg_session_tokens": 87323944, "calls": 38210, "call_tokens": 6200000000,
+         "avg_call_tokens": 162261, "calls_since": None},
+        # its calls are counted from Nov 9 only: the average per call is the feed's, from those days
         {"name": "Claude Opus 5.5", "usd": 2401.40, "share": 0.32, "first_try": 0.88, "edit_turns": 120,
          "tool_calls": 1000, "tool_errors": 20, "error_rate": None, "redone_edits": 9, "corrections": 17,
-         "where_most": "Delegation", "where": []},
+         "where_most": "Delegation", "where": [],
+         "tokens": 2900000000,
+         "token_split": {"input": 29000000, "output": 58000000, "cache_read": 2610000000,
+                         "cache_write": 203000000},
+         "sessions": 58, "avg_session_tokens": 50000000, "calls": 1200, "call_tokens": 232800000,
+         "avg_call_tokens": 194000, "calls_since": "2026-11-09T00:00:00+02:00"},
         {"name": "Claude Haiku 5.5 (long prompt)", "usd": 0.42, "share": 0.0001, "where_most": None},
         {"name": "Claude Sonnet 5.5", "usd": 186.32, "share": 0.02, "first_try": None, "edit_turns": 0,
          "tool_calls": 750, "tool_errors": 3, "error_rate": 0.004, "redone_edits": 0, "corrections": 0,
-         "where_most": None, "where": None},
+         "where_most": None, "where": None,
+         "tokens": 286000000,
+         "token_split": {"input": 14300000, "output": 14300000, "cache_read": 240240000,
+                         "cache_write": 17160000},
+         "sessions": 34, "avg_session_tokens": 8411765, "calls": 3980, "call_tokens": 286000000,
+         "avg_call_tokens": 71859, "calls_since": None},
+        # tokens from days with no transcript left: no calls, so nothing to divide by
         {"name": "Claude Haiku 5.5", "usd": 20.13, "share": 0.003, "first_try": None, "tool_calls": 0,
-         "tool_errors": 0, "error_rate": None, "redone_edits": 0, "corrections": 0, "where_most": None},
+         "tool_errors": 0, "error_rate": None, "redone_edits": 0, "corrections": 0, "where_most": None,
+         "tokens": 40900000,
+         "token_split": {"input": 16360000, "output": 818000, "cache_read": 21677000,
+                         "cache_write": 2045000},
+         "sessions": 84, "avg_session_tokens": 486905, "calls": 0, "call_tokens": 0,
+         "avg_call_tokens": None, "calls_since": None},
         {"name": "Claude Sonnet 5", "usd": 3.10, "share": None},
     ]
 
@@ -1987,6 +2009,33 @@ class CostTabTest(SiteBase):
         hide = build_site.Hide([{"match": ["zoho"]}], [])
         self.assertEqual([w["name"] for w in build_site.live_models(model_rows(), hide)[0]["where"]], ["Bash", "Edit"])
 
+    def test_model_rows_carry_tokens_split_and_averages(self):
+        fable, opus, sonnet, haiku = build_site.live_models(model_rows())
+        self.assertEqual((fable["tokens"], fable["calls"], fable["sessions"]), (6200000000, 38210, 71))
+        self.assertEqual((fable["avg_call"], fable["avg_session"], fable["calls_from"]),
+                         (162261, 87323944, None))
+        self.assertEqual([(p["name"], p["tokens"], p["share"]) for p in fable["token_split"]],
+                         [("Input", 31000000, 0.005), ("Output", 74000000, 0.0119),
+                          ("Cache read", 5704000000, 0.92), ("Cache write", 391000000, 0.0631)])
+        self.assertEqual(sum(p["tokens"] for p in fable["token_split"]), fable["tokens"])
+        self.assertEqual(opus["calls_from"], "Nov 9")              # the feed says from when calls are counted
+        self.assertEqual((haiku["calls"], haiku["avg_call"], haiku["avg_session"]), (0, None, 486905))
+        # a feed from before these fields: every one of them is None, nothing is made up
+        old = build_site.live_models([{"name": "Old", "usd": 1.0}])[0]
+        self.assertEqual([old[k] for k in ("tokens", "token_split", "sessions", "calls", "avg_call",
+                                            "avg_session", "calls_from")], [None] * 7)
+        # odd values are dropped, not shown
+        odd = build_site.live_models([{"name": "Odd", "usd": 1.0, "tokens": -5, "calls": "many",
+                                       "sessions": float("nan"), "token_split": [1, 2],
+                                       "calls_since": "yesterday"}])[0]
+        self.assertEqual([odd[k] for k in ("tokens", "token_split", "sessions", "calls", "calls_from")],
+                         [None] * 5)
+        self.assertEqual(build_site.token_split({"input": 0, "output": 0}),
+                         [{"name": n, "tokens": 0, "share": None}
+                          for n in ("Input", "Output", "Cache read", "Cache write")])
+        self.assertEqual([p["share"] for p in build_site.token_split({"input": 1, "output": 3, "cache_read": -9})],
+                         [0.25, 0.75, 0.0, 0.0])
+
     def test_rework_note(self):
         note = build_site.rework_note(build_site.live_models(model_rows()))
         self.assertEqual(note["lead"], "Most rework: Claude Fable 5.2.")
@@ -2073,8 +2122,50 @@ class CostTabTest(SiteBase):
                      '"Where the errors were"', '"zoho-crm, MCP"', '"2 smaller models, $3.52"',
                      '"Most rework: Claude Fable 5.2."', 'title="Tool calls this model made that failed'):
             self.assertIn(said, week["tree"], said)
+        tree = week["tree"]
+        # tokens by model: the legend, the three new columns with their hover text, the split bar
+        for said in ('div.ov-legend.om-legend', '"Cache write"',
+                     'th title="Input, output, cache read and cache write tokens this model "Tokens"',
+                     'th title="Tokens divided by the number of calls to this model. A call "Avg per call"',
+                     'th title="Tokens divided by the number of sessions that used this mod "Avg per session"',
+                     'div.tb title="How the tokens divide between input, output, cache read and\n',
+                     'div.fig "6.2B"', '"92% cache read"', 'div.fig "162k"', '"38,210 calls"',
+                     'div.fig "87.3M"', '"71 sessions"', 'div.fig "71.9k"', 'div.fig "50.0M"', 'div.fig "487k"',
+                     # the opened row: where the tokens went, beside where the errors were
+                     'div.om-two', '"Where the tokens went"', '"Token type"', '"Share"',
+                     'td.fig "31.0M"', 'td.mid "Under 1%"', 'td.fig "5.7B"', 'td.mid "92%"', 'td.fig "391M"',
+                     '"38,210 calls in 71 sessions. Average 162k a call, 87.3M a session."',
+                     # calls counted for part of the period: the column says from when
+                     'div.s.ov-detail "Detail from Nov 9"',
+                     '"1,200 calls in 58 sessions. Average 194k a call, 50.0M a session. Calls are counted from Nov 9."',
+                     # no calls counted: a dash, never a division
+                     'td.dim\n                div "-"\n                div.s "no calls counted"\n',
+                     '"84 sessions. Average 487k a session."'):
+            self.assertIn(said, tree, said)
+        self.assertIn('div "-"', tree)
+        for bad in ("NaN", "Infinity", "undefined"):
+            self.assertNotIn(bad, tree, bad)
+        # the columns in the approved order, and the opened row spans all eight
+        heads = re.findall(r'th(?:\.main)? title="[^"]*"? "([^"]+)"\n',
+                           tree.split("table.ov-t.om-t", 1)[1].split("tbody", 1)[0])
+        self.assertEqual(heads, ["Model", "Cost", "Tokens", "Avg per call", "Avg per session", "First try",
+                                 "Tool errors", "Rework"])
+        page, _ = self.run_build()
+        self.assertIn('h("td", { colspan: "8" }', page)
+        # the hover text of the new labels, word for word as approved
+        for tip in ('tok: "Input, output, cache read and cache write tokens this model used in the period."',
+                    'split: "How the tokens divide between input, output, cache read and cache write."',
+                    'call: "Tokens divided by the number of calls to this model. A call is one answer from the model."',
+                    'sess: "Tokens divided by the number of sessions that used this model."'):
+            self.assertIn(tip, page, tip)
+        # By model takes the whole row; By activity, Projects and MCP servers follow under it
+        self.assertLess(tree.index("section.ov-card.ov-models"), tree.index("div.ov-row3"))
+        self.assertLess(tree.index("div.ov-lower"), tree.index("section.ov-card.ov-models"))
+        self.assertNotIn("ov-models", tree.split("div.ov-row3", 1)[1])
+        self.assertIn(".wrap { max-width: 1320px;", page)                      # the page's width is as it was
         for key in ("today", "month", "all"):
             self.assertNotIn('"By model"', got["periods"][key]["tree"], key)   # no models: no card
+            self.assertNotIn("div.ov-lower", got["periods"][key]["tree"], key)
         cost = week["cost"]
         for said in ('"$84"', '"API-equivalent, not a bill"', '"2"',
                      '"days with data"', '"Split by"', 'aria-pressed="true"', '"Model"', '"Project"',

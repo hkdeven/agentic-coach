@@ -2710,9 +2710,33 @@ def error_level(rate):
     return "crit" if rate >= MODEL_ERR_CRIT else "warn" if rate >= MODEL_ERR_WARN else None
 
 
+TOKEN_PARTS = (("input", "Input"), ("output", "Output"), ("cache_read", "Cache read"),
+               ("cache_write", "Cache write"))
+
+
+def _count_of(v):
+    """A count from the feed: a finite number that is not negative, else None."""
+    v = _fin(v)
+    return v if v is not None and v >= 0 else None
+
+
+def token_split(v):
+    """A model's tokens by type for the By model card, in the card's order: input, output,
+    cache read, cache write. Each part has its tokens and its share of the four together
+    (None when they add up to nothing). None when the feed row has no split."""
+    if not isinstance(v, dict):
+        return None
+    parts = [(name, _count_of(v.get(key)) or 0) for key, name in TOKEN_PARTS]
+    whole = sum(n for _name, n in parts)
+    return [{"name": name, "tokens": n, "share": round(n / whole, 4) if whole else None}
+            for name, n in parts]
+
+
 def live_models(v, hide=NO_HIDE):
     """The feed's per-model rows for the Overview's By model card, cleaned. None when the
     feed has no models list (the card is then hidden). The top MODEL_ROWS by cost only.
+    Tokens, their split by type, calls, sessions and the two averages are the feed's own
+    figures: nothing is divided here, and a figure the feed leaves out stays None.
     Each row's error rate is the feed's,
     else its errors over its tool calls; the colour levels are decided here. The `where`
     rows can name an MCP server, which is the person's: one the rules cover is left out."""
@@ -2728,7 +2752,13 @@ def live_models(v, hide=NO_HIDE):
                   "errors": _fin(w.get("errors")), "redone_edits": _fin(w.get("redone_edits")),
                   "corrections": _fin(w.get("corrections"))}
                  for w in _rows(r.get("where"), 30) if not hide.text(w.get("name"))][:12]
-        out.append({"name": _txt(r.get("name"), 60) or "?", "usd": _fin(r.get("usd")),
+        since = _iso(r.get("calls_since"))
+        out.append({"tokens": _count_of(r.get("tokens")), "token_split": token_split(r.get("token_split")),
+                    "sessions": _count_of(r.get("sessions")), "calls": _count_of(r.get("calls")),
+                    "avg_session": _count_of(r.get("avg_session_tokens")),
+                    "avg_call": _count_of(r.get("avg_call_tokens")),
+                    "calls_from": nice_day(since) if since else None,
+                    "name": _txt(r.get("name"), 60) or "?", "usd": _fin(r.get("usd")),
                     "share": _rate(r.get("share")), "main_usd": _fin(r.get("main_usd")),
                     "sub_usd": _fin(r.get("sub_usd")), "first_try": _rate(r.get("first_try")),
                     "edit_turns": _fin(r.get("edit_turns")), "tool_calls": calls,
@@ -3379,6 +3409,27 @@ td.n, th.n { text-align: right; white-space: nowrap; }
 /* the inner table: its headings are not the outer table's row names */
 .om-detail .ov-t thead th { width: auto; white-space: nowrap; }
 .om-detail .ov-t td.mid { width: 96px; }
+/* tokens by model: a legend for the four token types, a thin split bar, and the opened row's two tables */
+.ov-lower { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.om-legend .om-sw { align-self: center; }
+.om-scroll { overflow-x: auto; min-width: 0; container-type: inline-size; }
+.om-t { min-width: 900px; }
+.tb { display: flex; gap: 2px; width: 110px; height: 4px; margin: 3px 0 0 auto; }
+.tb i { flex: 1 1 0; min-width: 3px; height: 4px; border-radius: 2px; background: currentColor; }
+.om-part { display: inline-flex; align-items: center; gap: 7px; }
+.om-two { display: grid; grid-template-columns: minmax(0, 0.85fr) minmax(0, 1fr); gap: 6px 32px; align-items: start; }
+.om-two > div { min-width: 0; }
+.om-two .om-sum { margin-top: 6px; }
+@media (max-width: 900px) {
+  /* the opened row keeps to the screen while the table scrolls: its two tables stack */
+  .om-two { grid-template-columns: minmax(0, 1fr); position: sticky; left: 0; width: min(100%, calc(100vw - 90px)); width: min(100%, calc(100cqw - 15px)); }
+}
+@media (max-width: 480px) {
+  /* a phone: the inner tables give up some bar and padding so every column stays on the screen */
+  .om-detail .ov-t td, .om-detail .ov-t th + th { padding-left: 8px; }
+  .om-detail .ov-t td.barcol { width: 52px; min-width: 52px; }
+  .om-detail .hb { width: 52px; }
+}
 .om-call { padding: 8px 10px; border-left: 3px solid var(--warn-mark); background: var(--sunken); border-radius: 6px; font-size: 12.5px; }
 .om-call b { font-weight: 600; }
 .om-call span { color: var(--ink-2); }
@@ -4384,6 +4435,10 @@ td.n, th.n { text-align: right; white-space: nowrap; }
   var MTIPS = {
     model: "The model that made the calls; open a row to see where its errors were.",
     cost: "What this model's tokens would cost at API list prices.",
+    tok: "Input, output, cache read and cache write tokens this model used in the period.",
+    split: "How the tokens divide between input, output, cache read and cache write.",
+    call: "Tokens divided by the number of calls to this model. A call is one answer from the model.",
+    sess: "Tokens divided by the number of sessions that used this model.",
     ft: "Edits that landed without the same file being edited again after a command.",
     err: "Tool calls this model made that failed, and their share of its tool calls.",
     rw: "Edits this model had to redo, plus times you corrected its answer.",
@@ -4393,6 +4448,61 @@ td.n, th.n { text-align: right; white-space: nowrap; }
     wcorr: "Times you corrected this model after it used this tool."
   };
   var openModels = {};
+  /* A token count to three figures, as the card shows them: 6.5k, 71.9k, 162k, 87.3M, 6.2B. */
+  function tok3(n) {
+    if (n < 1000) { return String(Math.round(n)); }
+    var u = n >= 999500000 ? [1e9, "B"] : n >= 999500 ? [1e6, "M"] : [1e3, "k"], v = n / u[0];
+    return (v >= 99.95 ? String(Math.round(v)) : v.toFixed(1)) + u[1];
+  }
+  function countWord(n, word) { return whole(n) + " " + word + (Math.round(n) === 1 ? "" : "s"); }
+  /* The thin bar under a model's tokens: one piece per token type, as wide as its share. */
+  function splitBar(parts) {
+    var said = [], bar = h("div", { class: "tb", role: "img", title: MTIPS.split });
+    (parts || []).forEach(function (x, i) {
+      if (!isNum(x.share) || !(x.tokens > 0)) { return; }
+      said.push(x.name + " " + shareText(x.share));
+      bar.appendChild(h("i", { class: swatch(i), style: "flex-grow:" + Math.max(1, Math.round(x.share * 1000)) }));
+    });
+    if (!said.length) { return null; }
+    bar.setAttribute("aria-label", said.join(", "));
+    return bar;
+  }
+  /* The largest part of a model's tokens, in words: "92% cache read". */
+  function topPart(parts) {
+    var best = null;
+    (parts || []).forEach(function (x) { if (isNum(x.share) && x.tokens > 0 && (!best || x.tokens > best.tokens)) { best = x; } });
+    return best ? shareText(best.share) + " " + best.name.toLowerCase() : null;
+  }
+  /* An average, or a dash where there was nothing to divide by; under it what it was divided by. */
+  function avgCell(avg, n, word, from) {
+    if (!isNum(n) && !isNum(avg)) { return h("td", { class: "dim" }); }
+    var ok = isNum(avg) && n > 0;
+    return h("td", { class: ok ? null : "dim" }, h("div", { class: ok ? "fig" : null, text: ok ? tok3(avg) : "-" }),
+      isNum(n) ? h("div", { class: "s", text: n > 0 ? countWord(n, word) : "no " + word + "s counted" }) : null,
+      from ? h("div", { class: "s ov-detail", text: "Detail from " + from }) : null);
+  }
+  function tokenTable(m) {
+    var parts = m.token_split;
+    if (!parts || !isNum(m.tokens)) { return h("p", { class: "muted", text: "No token detail recorded for this model." }); }
+    var body = h("tbody"), said = [], avg = [];
+    parts.forEach(function (x, i) {
+      body.appendChild(h("tr", null,
+        h("th", { scope: "row" }, h("span", { class: "om-part" }, h("span", { class: "om-sw " + swatch(i), "aria-hidden": "true" }), x.name)),
+        h("td", { class: "fig", text: tok3(x.tokens) }),
+        h("td", { class: "mid", text: isNum(x.share) ? shareText(x.share) : "" })));
+    });
+    if (m.calls > 0 && m.sessions > 0) { said.push(countWord(m.calls, "call") + " in " + countWord(m.sessions, "session") + "."); }
+    else if (m.sessions > 0) { said.push(countWord(m.sessions, "session") + "."); }
+    if (m.calls > 0 && isNum(m.avg_call)) { avg.push(tok3(m.avg_call) + " a call"); }
+    if (m.sessions > 0 && isNum(m.avg_session)) { avg.push(tok3(m.avg_session) + " a session"); }
+    if (avg.length) { said.push("Average " + avg.join(", ") + "."); }
+    if (m.calls_from) { said.push("Calls are counted from " + m.calls_from + "."); }
+    return h("div", null, h("table", { class: "ov-t" }, h("thead", null, h("tr", null,
+      h("th", { scope: "col", text: "Token type" }),
+      h("th", { scope: "col", class: "main", text: "Tokens" }),
+      h("th", { scope: "col", text: "Share" }))), body),
+      said.length ? h("p", { class: "ov-note om-sum", text: said.join(" ") }) : null);
+  }
   function whereTable(m) {
     var rows = m.where || [];
     if (!rows.length) { return h("p", { class: "muted", text: "No errors or rework recorded for this model." }); }
@@ -4417,6 +4527,11 @@ td.n, th.n { text-align: right; white-space: nowrap; }
     var c = h("section", { class: "ov-card ov-models" }, h("div", { class: "ov-head" },
       h("h3", { class: "sub", text: "By model" }),
       h("span", { class: "ov-note", text: "Errors and rework are counted on the model that made the call" })));
+    var key = h("div", { class: "ov-legend om-legend" });
+    ["Input", "Output", "Cache read", "Cache write"].forEach(function (name, i) {
+      key.appendChild(h("span", null, h("span", { class: "om-sw " + swatch(i), "aria-hidden": "true" }), name));
+    });
+    c.appendChild(key);
     var body = h("tbody");
     ms.forEach(function (m, i) {
       var id = "om-" + i, open = !!openModels[m.name];
@@ -4431,14 +4546,19 @@ td.n, th.n { text-align: right; white-space: nowrap; }
         h("td", { class: "barcol" }, h("div", { text: num(m.usd, money) }),
           h("div", { class: "hb", "aria-hidden": "true" }, m.heat ? h("i", { style: "width:" + m.heat + "%" }) : null),
           isNum(m.share) ? h("div", { class: "s", text: shareText(m.share) + " of spend" }) : null),
+        h("td", { class: "barcol" }, h("div", { class: "fig", text: num(m.tokens, tok3) }), splitBar(m.token_split),
+          topPart(m.token_split) ? h("div", { class: "s", text: topPart(m.token_split) }) : null),
+        avgCell(m.avg_call, m.calls, "call", m.calls_from),
+        avgCell(m.avg_session, m.sessions, "session", null),
         h("td", { class: ft ? "mid" : "dim", text: ft ? pct(m.first_try) : "No edits" }),
         h("td", null, h("div", { class: "fig" + (m.error_level ? " is-" + m.error_level : ""), text: num(m.tool_errors, whole) }),
           rate ? h("div", { class: "s", text: rate }) : null),
         h("td", null, none ? h("div", { class: "fig is-good", text: "None" }) :
           h("div", { class: "fig" + (m.rework_level ? " is-" + m.rework_level : ""), text: isNum(redo) ? plural(Math.round(redo), "edit") : "" }),
           !none && isNum(corr) ? h("div", { class: "s", text: "and " + plural(Math.round(corr), "correction") }) : null));
-      var detail = h("tr", { class: "om-detail" }, h("td", { colspan: "5" },
-        h("h4", { text: "Where the errors were" }), whereTable(m)));
+      var detail = h("tr", { class: "om-detail" }, h("td", { colspan: "8" }, h("div", { class: "om-two" },
+        h("div", null, h("h4", { text: "Where the tokens went" }), tokenTable(m)),
+        h("div", null, h("h4", { text: "Where the errors were" }), whereTable(m)))));
       detail.hidden = !open;
       function toggle() {
         open = !open;
@@ -4451,12 +4571,16 @@ td.n, th.n { text-align: right; white-space: nowrap; }
       body.appendChild(row);
       body.appendChild(detail);
     });
-    c.appendChild(h("table", { class: "ov-t" }, h("thead", null, h("tr", null,
+    /* eight columns: on a narrow screen the table scrolls sideways inside the card */
+    c.appendChild(h("div", { class: "om-scroll" }, h("table", { class: "ov-t om-t" }, h("thead", null, h("tr", null,
       h("th", { scope: "col", text: "Model", title: MTIPS.model }),
       h("th", { scope: "col", class: "main", text: "Cost", title: MTIPS.cost }),
+      h("th", { scope: "col", text: "Tokens", title: MTIPS.tok }),
+      h("th", { scope: "col", text: "Avg per call", title: MTIPS.call }),
+      h("th", { scope: "col", text: "Avg per session", title: MTIPS.sess }),
       h("th", { scope: "col", text: "First try", title: MTIPS.ft }),
       h("th", { scope: "col", text: "Tool errors", title: MTIPS.err }),
-      h("th", { scope: "col", text: "Rework", title: MTIPS.rw }))), body));
+      h("th", { scope: "col", text: "Rework", title: MTIPS.rw }))), body)));
     var more = p.models_more;
     if (more && more.count) {
       c.appendChild(h("p", { class: "ov-note om-more", text: plural(more.count, "smaller model") + ", " + money(more.usd) }));
@@ -4491,14 +4615,19 @@ td.n, th.n { text-align: right; white-space: nowrap; }
     }
     return c;
   }
+  /* By model across the whole row, then By activity beside Projects and MCP servers. */
   function ovTables(p) {
+    var models = ovModels(p), rest = ovRest(p);
+    return models ? h("div", { class: "ov-lower" }, models, rest) : rest;
+  }
+  function ovRest(p) {
     return h("div", { class: "ov-row3" },
       h("div", { class: "ov-col" }, withNote(ovTable("ov-acts", "By activity", null, "Activity",
         [["Cost", TIPS.cost], ["Turns", TIPS.turns], ["First try", TIPS.first], ["Share", TIPS.share]], p.activities,
         function (r) {
           return [[num(r.usd, money), "main"], [num(r.turns, whole), "mid"],
             [isNum(r.first_try) ? pct(r.first_try) : "No edits", isNum(r.first_try) ? "mid" : "dim"], [num(r.share, pct), "dim"]];
-        }, "No activity in this period"), p), ovModels(p), ovEstimates(p)),
+        }, "No activity in this period"), p), ovEstimates(p)),
       h("div", { class: "ov-col" },
         ovTable("ov-projects", "Projects", null, "Project",
           [["Cost", TIPS.cost], ["Sessions", TIPS.sessions], ["Share", TIPS.share]], p.projects,
