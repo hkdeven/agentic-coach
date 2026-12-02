@@ -706,7 +706,9 @@ class Models(Home):
         self.assertEqual([r["name"] for r in rows], [w[0] for w in want])
         self.assertEqual(list(rows[0]), ["name", "usd", "share", "main_usd", "sub_usd", "first_try",
                                          "edit_turns", "tool_calls", "tool_errors", "error_rate",
-                                         "redone_edits", "corrections", "where_most", "where"])
+                                         "redone_edits", "corrections", "where_most", "where",
+                                         "tokens", "token_split", "sessions", "avg_session_tokens",
+                                         "calls", "call_tokens", "avg_call_tokens", "calls_since"])
         by = dict((r["name"], r) for r in rows)
         f = by["Claude Fable 5.2"]
         self.assertEqual((f["main_usd"], f["sub_usd"], f["usd"]),
@@ -889,7 +891,14 @@ class Models(Home):
                                  "main_usd": round(2 * out, 2), "sub_usd": round(out, 2),
                                  "first_try": None, "edit_turns": 0, "tool_calls": 0, "tool_errors": 0,
                                  "error_rate": None, "redone_edits": 0, "corrections": 0,
-                                 "where_most": None, "where": []}])
+                                 "where_most": None, "where": [],
+                                 # tokens and sessions come from the ledger; no transcript, so no calls
+                                 "tokens": 3000000,
+                                 "token_split": {"input": 0, "output": 3000000, "cache_read": 0,
+                                                 "cache_write": 0},
+                                 "sessions": 1, "avg_session_tokens": 3000000,
+                                 "calls": 0, "call_tokens": 0, "avg_call_tokens": None,
+                                 "calls_since": None}])
 
     def test_no_prompt_text_in_the_feed_or_the_cache(self):
         self.transcript("s1", [user("add the zebra-unicorn page", at(TODAY, 9)),
@@ -926,6 +935,176 @@ class Models(Home):
         f = self.feed(stats=st)
         self.assertEqual(st["read"], 1)
         self.assertEqual(f["periods"]["today"]["models"][0]["tool_calls"], 1)
+
+
+def ledger_day(day, sid, tokens, model=MODEL, sub=0):
+    """One closed ledger day with one session: output tokens in the main session and a subagent."""
+    return {day: {"closed": True, "sessions": {sid: {"project": "acme", "scheduled": False, "models": {
+        model: [[0, tokens, 0, 0, 0], [0, sub, 0, 0, 0]]}}}}}
+
+
+class ModelTokens(Home):
+    """Tokens per model, their split, and the two averages (docs/LIVE-FEED.md, `models`)."""
+
+    def rows(self, period="today"):
+        return dict((r["name"], r) for r in self.feed()["periods"][period]["models"])
+
+    def two_sessions(self):
+        long_write = usage(30, 40, 3000, 300)
+        long_write["cache_creation"] = {"ephemeral_1h_input_tokens": 200}    # 100 for 5 minutes, 200 for 1 hour
+        self.transcript("s1", [user("go", at(TODAY, 9)),
+                               asst("msg_1", at(TODAY, 9, 1), usage(10, 20, 1000, 100)),
+                               asst("msg_2", at(TODAY, 9, 2), long_write),
+                               asst("msg_3", at(TODAY, 9, 3), usage(0, 500, 0, 0), model=OPUS)])
+        self.transcript("s2", [user("go", at(TODAY, 10)),
+                               asst("msg_4", at(TODAY, 10, 1), usage(100, 200, 0, 0))])
+
+    def test_tokens_and_their_split_by_type(self):
+        self.two_sessions()
+        rows = self.rows()
+        f, o = rows["Claude Fable 5.2"], rows["Claude Opus 5.5"]
+        self.assertEqual(f["tokens"], 1130 + 3370 + 300)
+        self.assertEqual(f["token_split"], {"input": 140, "output": 260, "cache_read": 4000,
+                                            "cache_write": 400})      # both kinds of cache write together
+        self.assertEqual((o["tokens"], o["token_split"]["output"]), (500, 500))
+        for r in rows.values():
+            self.assertEqual(sum(r["token_split"].values()), r["tokens"])
+
+    def test_average_per_call_and_per_session(self):
+        self.two_sessions()
+        rows = self.rows()
+        f, o = rows["Claude Fable 5.2"], rows["Claude Opus 5.5"]
+        self.assertEqual((f["calls"], f["sessions"]), (3, 2))         # one call is one answer
+        self.assertEqual((f["call_tokens"], f["avg_call_tokens"]), (4800, 1600))
+        self.assertEqual(f["avg_session_tokens"], 2400)
+        self.assertEqual((o["calls"], o["sessions"], o["avg_call_tokens"], o["avg_session_tokens"]),
+                         (1, 1, 500, 500))
+        self.assertIsNone(f["calls_since"])
+        t = self.feed()["periods"]["today"]
+        self.assertEqual(sum(r["calls"] for r in t["models"]), t["calls"])
+        self.assertEqual(t["sessions"], 2)                            # s1 used both models: counted for each
+
+    def test_a_subagent_call_counts_for_its_own_model_in_the_same_session(self):
+        self.transcript("s1", [user("go", at(TODAY, 9)),
+                               asst("msg_1", at(TODAY, 9, 1), usage(0, 100, 0, 0),
+                                    tools=[("Agent", {"prompt": "x"})])])
+        self.transcript("s1", [user("look", at(TODAY, 9, 2), isSidechain=True),
+                               asst("msg_s1", at(TODAY, 9, 3), usage(0, 300, 0, 0), model=OPUS, isSidechain=True),
+                               asst("msg_s2", at(TODAY, 9, 4), usage(0, 500, 0, 0), model=OPUS, isSidechain=True)],
+                        sub="agent-1")
+        o = self.rows()["Claude Opus 5.5"]
+        self.assertEqual((o["tokens"], o["calls"], o["sessions"], o["avg_call_tokens"]), (800, 2, 1, 400))
+
+    def test_no_calls_or_no_sessions_gives_none_not_an_error(self):
+        self.assertIsNone(LV._avg(100, 0))
+        self.assertIsNone(LV._avg(0, 0))
+        self.assertEqual(LV._avg(7, 2), 4)
+        self.assertEqual(LV._avg(0, 3), 0)
+        tot = LV.Totals()                       # tokens with no session and no call behind them
+        tot.mcost["2026-11-23"] = {"main": {MODEL: [0, 1000, 0, 0, 0]}}
+        row = LV.model_rows(tot, ["2026-11-23"], {}, P.load_prices())[0]
+        self.assertEqual((row["tokens"], row["sessions"], row["calls"]), (1000, 0, 0))
+        self.assertEqual((row["avg_session_tokens"], row["avg_call_tokens"], row["calls_since"]),
+                         (None, None, None))
+
+    def test_the_models_add_up_to_the_period_tokens(self):
+        self.two_sessions()
+        self.transcript("s3", [user("go", at("2026-11-20", 9)),
+                               asst("msg_5", at("2026-11-20", 9, 1), usage(7, 70, 700, 7), model=OPUS)])
+        L.save(L._clean({"version": 1, "days": ledger_day("2026-11-10", "old-1", 2000000, sub=1000000)}))
+        periods = self.feed()["periods"]
+        for key in ("today", "week", "month", "all"):
+            p = periods[key]
+            self.assertGreater(p["tokens"], 0, key)
+            self.assertEqual(sum(r["tokens"] for r in p["models"]), p["tokens"], key)
+        self.assertEqual(periods["today"]["tokens"], 5300)
+        self.assertEqual(periods["month"]["tokens"], 5300 + 784 + 3000000)
+
+    def test_a_model_with_no_list_price_is_the_only_gap_to_the_period_tokens(self):
+        self.two_sessions()
+        self.transcript("s3", [user("go", at(TODAY, 11)),
+                               asst("msg_5", at(TODAY, 11, 1), usage(0, 50, 0, 0), model="claude-unknown-9"),
+                               asst("msg_6", at(TODAY, 11, 2), {"input_tokens": 0, "output_tokens": 25,
+                                                                 "speed": "fast"})])
+        t = self.feed()["periods"]["today"]
+        self.assertEqual(sorted(r["name"] for r in t["models"]), ["Claude Fable 5.2", "Claude Opus 5.5"])
+        self.assertEqual(t["tokens"] - sum(r["tokens"] for r in t["models"]), 75)   # no price: no row
+        self.assertEqual(t["calls"] - sum(r["calls"] for r in t["models"]), 2)
+
+    def test_a_priced_model_with_a_handful_of_tokens_keeps_its_row(self):
+        self.two_sessions()
+        self.transcript("s3", [user("go", at(TODAY, 11)),
+                               asst("msg_5", at(TODAY, 11, 1), usage(3, 0, 0, 0), model="claude-haiku-5-5")])
+        t = self.feed()["periods"]["today"]
+        tiny = [r for r in t["models"] if r["name"] == "Claude Haiku 5.5"][0]
+        self.assertEqual((tiny["tokens"], tiny["usd"], tiny["calls"]), (3, 0.0, 1))    # too little to cost a cent
+        self.assertEqual(sum(r["tokens"] for r in t["models"]), t["tokens"])
+
+    def test_a_message_refiled_as_a_long_prompt_takes_its_call_with_it(self):
+        key = [k for k, v in P.load_prices()["models"].items() if v.get("long_prompt")][0]
+        over = P.load_prices()["models"][key]["long_prompt"]["over_prompt_tokens"]
+        self.transcript("s1", [user("go", at(TODAY, 9)),
+                               asst("msg_1", at(TODAY, 9, 1), usage(10, 5, 0, 0), model=key),
+                               asst("msg_1", at(TODAY, 9, 1), usage(over + 10, 50, 0, 0), model=key)])
+        rows = self.feed()["periods"]["today"]["models"]
+        self.assertEqual(len(rows), 1)                               # one message: one row, the long-prompt one
+        self.assertEqual((rows[0]["calls"], rows[0]["tokens"], rows[0]["avg_call_tokens"]),
+                         (1, over + 60, over + 60))
+        self.assertTrue(rows[0]["name"].endswith("(long prompt)"))
+
+    def test_calls_are_averaged_only_over_the_days_that_have_them(self):
+        self.transcript("s1", [user("go", at(TODAY, 9)),
+                               asst("msg_1", at(TODAY, 9, 1), usage(0, 200, 0, 0)),
+                               asst("msg_2", at(TODAY, 9, 2), usage(0, 400, 0, 0))])
+        L.save(L._clean({"version": 1, "days": ledger_day("2026-11-10", "old-1", 3000000)}))
+        month = self.rows("month")["Claude Fable 5.2"]
+        self.assertEqual((month["tokens"], month["sessions"]), (3000600, 2))     # the whole period
+        self.assertEqual(month["avg_session_tokens"], 1500300)
+        # the two calls are divided into their own 600 tokens, never into the period's 3,000,600
+        self.assertEqual((month["calls"], month["call_tokens"], month["avg_call_tokens"]), (2, 600, 300))
+        self.assertEqual(month["calls_since"], LV._day_iso(TODAY))               # and the row says from when
+        self.assertEqual(self.rows("all")["Claude Fable 5.2"]["calls_since"], LV._day_iso(TODAY))
+        today = self.rows("today")["Claude Fable 5.2"]
+        self.assertEqual((today["avg_call_tokens"], today["calls_since"]), (300, None))
+
+    def test_a_day_the_ledger_holds_more_of_keeps_calls_with_their_own_tokens(self):
+        self.transcript("s1", [user("go", at("2026-11-20", 9)),
+                               asst("msg_1", at("2026-11-20", 9, 1), usage(0, 100, 0, 0))])
+        led = ledger_day("2026-11-20", "s1", 100)
+        led["2026-11-20"]["sessions"]["gone-1"] = {"project": "acme", "scheduled": False, "models": {
+            MODEL: [[0, 900, 0, 0, 0], [0, 0, 0, 0, 0]]}}                       # its transcript is gone
+        L.save(L._clean({"version": 1, "days": led}))
+        w = self.rows("week")["Claude Fable 5.2"]
+        self.assertEqual((w["tokens"], w["sessions"], w["avg_session_tokens"]), (1000, 2, 500))
+        self.assertEqual((w["calls"], w["call_tokens"], w["avg_call_tokens"]), (1, 100, 100))
+        self.assertIsNone(w["calls_since"])
+
+    def test_a_resumed_copy_counts_its_calls_once(self):
+        first = [user("go", at(TODAY, 9)), asst("msg_a1", at(TODAY, 9, 1), usage(0, 100, 0, 0))]
+        self.transcript("s1", first, mtime=NOW - 7200)
+        self.transcript("s2", first + [user("more", at(TODAY, 10)),
+                                       asst("msg_b1", at(TODAY, 10, 1), usage(0, 300, 0, 0))])
+        f = self.rows()["Claude Fable 5.2"]
+        self.assertEqual((f["calls"], f["tokens"], f["avg_call_tokens"]), (2, 400, 200))
+
+    def test_a_cache_from_before_calls_per_model_is_rebuilt(self):
+        self.assertEqual(LV.CACHE_VERSION, 9)
+        self.transcript("s1", [user("go", at(TODAY, 9)), asst("msg_1", at(TODAY, 9, 1), usage(0, 80, 0, 0))])
+        self.feed()
+        with open(LV.cache_file()) as fh:
+            cache = json.load(fh)
+        cache["v"] = 8                          # a cache written before calls were counted per model
+        for e in cache["files"].values():
+            for day in e["agg"]["mod"].values():
+                for row in day.values():
+                    row.pop("n", None)
+        with open(LV.cache_file(), "w") as fh:
+            json.dump(cache, fh)
+        st = {}
+        f = self.feed(stats=st)
+        self.assertEqual(st["read"], 1)
+        row = f["periods"]["today"]["models"][0]
+        self.assertEqual((row["calls"], row["avg_call_tokens"]), (1, 80))
 
 
 class Exclusions(Home):

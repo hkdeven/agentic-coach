@@ -121,7 +121,7 @@ import pricing as P  # noqa: E402
 import scope as SC  # noqa: E402
 
 VERSION = 1
-CACHE_VERSION = 8          # 7: figures per model (tool calls, errors, edits, corrections); 8: estimates
+CACHE_VERSION = 9          # 7: figures per model (tool calls, errors, edits, corrections); 8: estimates; 9: calls per model
 EST_KEEP = 4000             # estimate events kept per transcript, newest last (far above any seen)
 ALL_DAILY_DAYS = 60         # All time: one point a day up to this many days, then one a week
 ALL_MAX_DAYS = 3660         # All time never reaches further back than ten years (a record with a broken clock)
@@ -276,8 +276,9 @@ def _new_turn(hour, flags):
 
 def _new_mod():
     """One model's figures for one day: tool calls, errors, edit turns, clean ones,
-    redone ones, corrections, and by tool key [errors, redone, corrections]."""
-    return {"c": 0, "e": 0, "t": 0, "k": 0, "r": 0, "x": 0, "w": {}}
+    redone ones, corrections, calls (answers from the model, "n"), and by tool key
+    [errors, redone, corrections]."""
+    return {"c": 0, "e": 0, "t": 0, "k": 0, "r": 0, "x": 0, "n": 0, "w": {}}
 
 
 def _mod_row(agg, day, mkey):
@@ -517,6 +518,12 @@ class Reader(object):
                     agg["h"].pop(old[0], None)
                 tday = turn["tok"].setdefault(old[0][:10], {})
                 _addc(tday, old[1], old[2], -1)
+                if mkey != old[1]:          # the newer usage files it under another key (a long prompt):
+                    was = _mod_row(agg, old[0][:10], old[1])    # its call goes where its tokens go
+                    if was.get("n", 0) > 0:
+                        was["n"] -= 1
+                        now = _mod_row(agg, old[0][:10], mkey)
+                        now["n"] = now.get("n", 0) + 1
             if fresh or old is not None:
                 if sum(counts):
                     _addc(agg["h"].setdefault(hour if old is None else old[0], {}), mkey, counts)
@@ -529,6 +536,8 @@ class Reader(object):
                         del e["recent"][next(iter(e["recent"]))]
             if fresh:
                 agg["calls"][hour] = agg["calls"].get(hour, 0) + 1
+                row = _mod_row(agg, day, mkey)          # the same call, on the model that answered
+                row["n"] = row.get("n", 0) + 1
                 turn["msgs"] += 1
                 if key is not None:
                     self.claimed[key] = self.path
@@ -898,6 +907,7 @@ class Totals(object):
         self.peak = {}          # model -> largest context seen
         self.mcost = {}         # day -> {"main": {model key: five counts}, "sub": {...}}
         self.mod = {}           # day -> {model key: _new_mod() figures}
+        self.mtok = {}          # day -> {model key: five counts}, as read from transcripts: never the ledger's
         self.est = []           # (day, estimates.py piece): the day is the report's
         self.est_open = []      # (day, open estimate): the day is the estimate's
         self.from_ledger = set()
@@ -907,7 +917,7 @@ def _merge_mod(dst, src):
     """Add one day's figures per model (src) into dst."""
     for mkey, row in (src or {}).items():
         into = dst.setdefault(mkey, _new_mod())
-        for k in ("c", "e", "t", "k", "r", "x"):
+        for k in ("c", "e", "t", "k", "r", "x", "n"):
             into[k] += row.get(k, 0)
         for tkey, trio in (row.get("w") or {}).items():
             got = _where(into, tkey)
@@ -976,6 +986,7 @@ def add_up(cache, scope=None):
             _merge(row["m"], models)
             _merge(tot.mcost.setdefault(day, {}).setdefault("sub" if e.get("sub") else "main", {}),
                    models)
+            _merge(tot.mtok.setdefault(day, {}), models)
         for hour, n in agg["calls"].items():
             if hidden_day(hour[:10]):
                 continue
@@ -1182,24 +1193,48 @@ def _rate(part, whole):
     return round(float(part) / whole, 4) if whole else None
 
 
+def _avg(total, n):
+    """total over n as a whole number, or None when there is nothing to divide by."""
+    return int(round(float(total) / n)) if n else None
+
+
 def model_rows(tot, days, acts, prices):
     """One row per model with spend in these days, highest cost first.
 
     Models are grouped by their display name, so a dated id and its plain id are
-    one row. acts: the period's activities (_cut), for where_most."""
+    one row. acts: the period's activities (_cut), for where_most.
+
+    Tokens and sessions cover every day, ledger days included. Calls are counted
+    only where a transcript was read, so the average per call is worked out from
+    those transcripts alone: their calls and their own tokens (tot.mtok), never
+    the whole period's tokens over part of its calls."""
     by = {}
 
     def group(key):
         name = P.display_name(key, prices)
         if name not in by:
-            by[name] = {"main": {}, "sub": {}, "act": {}, "mod": _new_mod()}
+            by[name] = {"main": {}, "sub": {}, "act": {}, "mod": _new_mod(), "sids": set(),
+                        "seen": {}, "first": None, "called": None}
         return by[name]
 
     tools = {}                                  # MCP server -> its tool names, for readable labels
     for d in days:
         for side, models in (tot.mcost.get(d) or {}).items():
             for key, counts in models.items():
-                _merge(group(key)[side], {key: counts})
+                g = group(key)
+                _merge(g[side], {key: counts})
+                if g["first"] is None or d < g["first"]:
+                    g["first"] = d              # the model's first day with tokens in the period
+        for sid, s in (tot.days.get(d) or {}).items():
+            for key in s["m"]:
+                group(key)["sids"].add(sid)
+        for key, counts in (tot.mtok.get(d) or {}).items():
+            _merge(group(key)["seen"], {key: counts})
+        for key, row in (tot.mod.get(d) or {}).items():
+            if row.get("n"):
+                g = group(key)
+                if g["called"] is None or d < g["called"]:
+                    g["called"] = d             # its first day with calls counted
         for key, row in (tot.mod.get(d) or {}).items():
             _merge_mod(group(key)["mod"], {"m": row})
         for server, row in (tot.mcp.get(d) or {}).items():
@@ -1210,7 +1245,9 @@ def model_rows(tot, days, acts, prices):
     rows = []
     for name, g in by.items():
         main, sub = _usd(g["main"], prices), _usd(g["sub"], prices)
-        if main + sub <= 0:
+        # a row for every model with a list price and tokens, however few (dollars round to nothing
+        # under a hundredth of a cent): the rows' tokens then add up to the period's
+        if not any(P.rates(k, prices) and any(c) for side in ("main", "sub") for k, c in g[side].items()):
             continue
         m = g["mod"].get("m") or _new_mod()
         spent = [(c, _usd(models, prices)) for c, models in g["act"].items()]
@@ -1230,7 +1267,19 @@ def model_rows(tot, days, acts, prices):
             into["corrections"] += trio[2]
         where = [w for w in where.values() if w["errors"] or w["redone_edits"] or w["corrections"]]
         where.sort(key=lambda w: (-w["errors"], -w["redone_edits"], -w["corrections"], w["name"]))
-        rows.append({"name": name, "usd": main + sub, "main_usd": round(main, 2), "sub_usd": round(sub, 2),
+        five = P.cost(_sum_models([g["main"], g["sub"]]), prices)["tokens"]
+        tokens, calls, sessions = sum(five), m.get("n", 0), len(g["sids"])
+        call_tokens = sum(P.cost(g["seen"], prices)["tokens"]) if calls else 0
+        # the period reaches further back than this model's counted calls: say from when they are
+        since = g["called"] if calls and g["first"] is not None and g["first"] < g["called"] else None
+        rows.append({"tokens": tokens,
+                     "token_split": {"input": five[0], "output": five[1], "cache_read": five[2],
+                                     "cache_write": five[3] + five[4]},
+                     "sessions": sessions, "avg_session_tokens": _avg(tokens, sessions),
+                     "calls": calls, "call_tokens": call_tokens,
+                     "avg_call_tokens": _avg(call_tokens, calls),
+                     "calls_since": _day_iso(since) if since else None,
+                     "name": name, "usd": main + sub, "main_usd": round(main, 2), "sub_usd": round(sub, 2),
                      "first_try": A.first_try_rate(m["t"], m["k"]), "edit_turns": m["t"],
                      "tool_calls": m["c"], "tool_errors": m["e"], "error_rate": _rate(m["e"], m["c"]),
                      "redone_edits": m["r"], "corrections": m["x"],
@@ -1242,7 +1291,9 @@ def model_rows(tot, days, acts, prices):
         r["share"] = _share(r["usd"], whole)
         r["usd"] = round(r["usd"], 2)
     keys = ("name", "usd", "share", "main_usd", "sub_usd", "first_try", "edit_turns", "tool_calls",
-            "tool_errors", "error_rate", "redone_edits", "corrections", "where_most", "where")
+            "tool_errors", "error_rate", "redone_edits", "corrections", "where_most", "where",
+            "tokens", "token_split", "sessions", "avg_session_tokens", "calls", "call_tokens",
+            "avg_call_tokens", "calls_since")
     return [dict((k, r[k]) for k in keys) for r in rows]
 
 
