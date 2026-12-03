@@ -72,6 +72,8 @@ class Scope(object):
         # naming settings are part of the fingerprint whenever a rule is in force
         self._naming = [cfg.get("projects"), cfg.get("session_projects"),
                         cfg.get("other_project")] if self.rules else None
+        if self._naming and cfg.get("catch_all_project"):
+            self._naming.append(cfg.get("catch_all_project"))
         self._gone_ids = None
         self.only = (cfg.get("only_account") or "")[:6].lower()
         self.unknown_out = bool(self.only) and cfg.get("unknown_account") == "exclude"

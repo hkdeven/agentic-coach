@@ -117,7 +117,9 @@ import common as C  # noqa: E402
 import estimates as ES  # noqa: E402
 import extract as E  # noqa: E402
 import ledger as L  # noqa: E402
+import filing as FL  # noqa: E402
 import pricing as P  # noqa: E402
+import projects as PR  # noqa: E402
 import scope as SC  # noqa: E402
 
 VERSION = 1
@@ -690,9 +692,20 @@ class _Probe(object):
 
 
 def _naming_sig(cfg):
-    blob = json.dumps([cfg.get("projects"), cfg.get("session_projects"), cfg.get("other_project")],
+    blob = json.dumps([cfg.get("projects"), cfg.get("session_projects"), cfg.get("other_project"),
+                       cfg.get("catch_all_project"), PR.FILING, FL.CACHE_VERSION, PR.CONTENT_MIN,
+                       PR.CONTENT_PER_1000, PR.PASSING_SHARE],
                       sort_keys=True).encode("utf-8")
     return hashlib.sha256(blob).hexdigest()[:12]
+
+
+def _title(meta):
+    """The session's title as the page shows it: the person's own latest, else the latest AI one."""
+    for key in ("ctitles", "titles"):
+        got = [t for t in (meta or {}).get(key) or [] if isinstance(t, str) and t.strip()]
+        if got:
+            return C.one_line(got[-1], 80)
+    return ""
 
 
 def find_transcripts(projects_dir, lo):
@@ -759,13 +772,24 @@ def refresh(projects_dir=None, now=None, cfg=None, scope=None, stats=None):
             gates[main_path] = scope.gate(sid, main_path)
         return gates[main_path]
 
+    names = PR.rule_names(cfg.get("projects"), cfg.get("session_projects"),
+                          cfg.get("catch_all_project"), cfg.get("other_project"))
+
     def judge(path, entry, sid, pdir):
         """Name a session's project and say whether an exclude rule hides it."""
         probe = _Probe(sid, entry["meta"])
-        project = naming.name(probe, pdir)
+        project, why = naming.why(probe, pdir, path)
+        if (why in (PR.CATCH_ALL, PR.BY_FOLDER) and entry.get("project") in names
+                and str(entry.get("why") or "").startswith("mentions ")
+                and not naming.topics.known(path) and not os.path.exists(path)):
+            # It was filed by what it discussed, and neither the transcript nor its counts
+            # are left to read that again (the list of words changed). No pin and no rule
+            # claims it now and its project still exists: it stays where it is.
+            project, why = entry["project"], entry["why"]
         hidden = bool(entry.get("hidden")) or bool(scope.hidden(probe, pdir, project))
-        changed = entry.get("project") != project or bool(entry.get("hidden")) != hidden
-        entry["project"], entry["hidden"] = project, hidden
+        changed = (entry.get("project") != project or bool(entry.get("hidden")) != hidden
+                   or entry.get("why") != why)
+        entry["project"], entry["hidden"], entry["why"] = project, hidden, why
         if hidden:                              # nothing is kept for work that is never shown
             blank = new_entry(False)
             blank.update({k: entry[k] for k in ("off", "size", "mtime", "sid", "pdir", "parent")})
@@ -870,6 +894,8 @@ def refresh(projects_dir=None, now=None, cfg=None, scope=None, stats=None):
             if mids.pop(path, None) is not None:
                 mids_dirty = True
             dirty = True
+    naming.topics.forget(set(p for p, e in files.items() if not e.get("sub")))
+    naming.save()
     cache["_dirty"] = dirty
     cache["_mids"] = mids if mids_dirty else None
     return cache
@@ -982,7 +1008,9 @@ def add_up(cache, scope=None):
             if hidden_day(day):
                 continue
             _merge(tot.hours.setdefault(hour, {}), models)
-            row = tot.days.setdefault(day, {}).setdefault(sid, {"project": project, "m": {}})
+            row = tot.days.setdefault(day, {}).setdefault(
+                sid, {"project": project, "why": owner.get("why"), "title": _title(owner.get("meta")),
+                      "m": {}})
             _merge(row["m"], models)
             _merge(tot.mcost.setdefault(day, {}).setdefault("sub" if e.get("sub") else "main", {}),
                    models)
@@ -1030,8 +1058,29 @@ def _day_tokens(sessions):
     return sum(sum(sum(c) for c in s["m"].values()) for s in sessions.values())
 
 
-def use_ledger(tot, led, today):
-    """For a day that is over, take the ledger's rows when it holds more than the transcripts."""
+def filed_now(cache):
+    """{session id: (project, reason, title)} for every session the cache has filed,
+    and None for a session the cache marks hidden (its ledger rows are not shown either)."""
+    out = {}
+    for e in (cache.get("files") or {}).values():
+        if e.get("sub") or e.get("skip") or not e.get("sid"):
+            continue
+        if e.get("hidden"):
+            out[e["sid"]] = None
+        elif "project" in e:
+            out[e["sid"]] = (e["project"], e.get("why"), _title(e.get("meta")))
+    return out
+
+
+def use_ledger(tot, led, today, filed=None, names=None, catch_all=None):
+    """For a day that is over, take the ledger's rows when it holds more than the transcripts.
+
+    A ledger row carries the project it was written with. filed ({session id:
+    (project, reason, title)}, filed_now) gives a session the project it has now,
+    so a change to the rules shows at once and not only after the next recap files
+    the ledger again. A row of a session that is gone keeps its project when it is
+    one of names (every name the settings can give), else it goes to catch_all."""
+    filed = filed or {}
     for day, entry in (led.get("days") or {}).items():
         if day >= today:
             continue
@@ -1040,13 +1089,22 @@ def use_ledger(tot, led, today):
         rows = {}
         split = {"main": {}, "sub": {}}
         for sid, sess in entry["sessions"].items():
+            if sid in filed and filed[sid] is None:
+                continue                    # hidden under the rules in force now
             m = {}
             for key, (main, sub) in sess["models"].items():
                 _addc(m, key, P.counts(main))
                 _addc(m, key, P.counts(sub))
                 _addc(split["main"], key, P.counts(main))
                 _addc(split["sub"], key, P.counts(sub))
-            rows[sid] = {"project": sess["project"], "m": m}
+            if sid in filed:
+                project, why, title = filed[sid]
+            elif catch_all and names is not None and sess["project"] not in names:
+                project, why, title = catch_all, PR.CATCH_ALL + " (transcript gone)", ""
+            else:
+                project, title = sess["project"], ""
+                why = sess.get("why") or "filed before its transcript was removed"
+            rows[sid] = {"project": project, "why": why, "title": title, "m": m}
         tot.days[day] = rows
         tot.mcost[day] = split
         tot.from_ledger.add(day)
@@ -1118,8 +1176,34 @@ def activity_rows(acts, prices):
              "first_try": r["first_try"], "turns": r["turns"]} for r in rows]
 
 
-def project_rows(tot, days, prices, limit=3):
-    """Up to three projects by cost; the rest in one row named Other."""
+def session_rows(tot, prices=None):
+    """One row per session, for the Sessions table and state/session-projects.json:
+    its title, the project it is filed under, the reason in plain words, its first
+    and last day, its cost, and its cost per day (so any range of days can be added
+    up). Most costly first."""
+    prices = prices or P.load_prices()
+    by = {}
+    for day in sorted(tot.days):
+        for sid, s in tot.days[day].items():
+            usd = _usd(s["m"], prices)
+            row = by.setdefault(sid, {"id": sid, "title": "", "project": s["project"], "reason": "",
+                                      "first": day, "last": day, "usd": 0.0, "days": {}})
+            row["last"] = day
+            row["project"] = s["project"]          # the latest day's word, should days differ
+            row["title"] = s.get("title") or row["title"]
+            row["reason"] = s.get("why") or row["reason"]
+            row["usd"] += usd
+            row["days"][day] = round(usd, 4)
+    rows = list(by.values())
+    for r in rows:
+        r["usd"] = round(r["usd"], 2)
+    rows.sort(key=lambda r: (-r["usd"], r["id"]))
+    return rows
+
+
+def project_rows(tot, days, prices, limit=None):
+    """Every project with a session in these days, highest cost first. limit: when
+    given, that many and the rest in one row named Other (no caller uses it now)."""
     by = {}
     for d in days:
         for sid, s in (tot.days.get(d) or {}).items():
@@ -1130,8 +1214,8 @@ def project_rows(tot, days, prices, limit=3):
             for name, g in by.items()]
     rows.sort(key=lambda r: (-r["usd"], -r["sessions"], r["name"]))
     whole = sum(r["usd"] for r in rows)
-    out = rows[:limit]
-    rest = rows[limit:]
+    out = rows if limit is None else rows[:limit]
+    rest = [] if limit is None else rows[limit:]
     if rest:
         out.append({"name": OTHER, "sessions": sum(r["sessions"] for r in rest),
                     "usd": sum(r["usd"] for r in rest)})
@@ -1712,8 +1796,12 @@ def tips(cache, scope):
 
 # ---------- the feed ----------
 
-def snapshot(now=None, projects_dir=None, stats=None):
-    """The whole feed as a dict (the contract's live.json). Updates the cache on the way."""
+def snapshot(now=None, projects_dir=None, stats=None, sessions=None):
+    """The whole feed as a dict (the contract's live.json). Updates the cache on the way.
+
+    sessions: an optional list; it is filled with one row per session (session_rows),
+    which `write` keeps in state/session-projects.json and the page shows as its
+    Sessions table. They are not part of live.json, which stays small."""
     now = time.time() if now is None else now
     cfg = C.load_config()
     scope = SC.Scope(cfg)                    # raises ConfigError when config.json cannot be trusted
@@ -1727,7 +1815,13 @@ def snapshot(now=None, projects_dir=None, stats=None):
         # written under other settings may hold work that is left out now, so the
         # ledger is used only when its settings are the ones in force.
         if state == "ok" and led.get("exclude_sig", "") == scope.sig():
-            use_ledger(tot, L.visible(led, scope), time.strftime("%Y-%m-%d", time.localtime(now)))
+            use_ledger(tot, L.visible(led, scope), time.strftime("%Y-%m-%d", time.localtime(now)),
+                       filed_now(cache),
+                       PR.rule_names(cfg.get("projects"), cfg.get("session_projects"),
+                                     cfg.get("catch_all_project"), cfg.get("other_project")),
+                       cfg.get("catch_all_project"))
+        if sessions is not None:
+            sessions.extend(session_rows(tot))
         out = {"version": VERSION,
                "updated": local_iso(now),
                "page_url": cfg.get("page_url"),
@@ -1773,16 +1867,24 @@ def write(force=False, now=None, projects_dir=None, stats=None):
                 return None
         except OSError:
             pass
+    rows = []
     try:
-        feed = snapshot(now, projects_dir, stats)
+        feed = snapshot(now, projects_dir, stats, rows)
     except C.ConfigError:
         # config.json cannot be read, and it may name work to leave out. The feed
         # written before must not stay up: it is replaced by an empty one.
         _write_json(path, {"version": VERSION, "updated": local_iso(now), "page_url": None,
                            "periods": {}, "limits": {"as_of": None, "rows": []}, "running": [],
                            "tips": [], "problem": "settings"}, indent=1)
+        try:
+            os.remove(FL.export_file())         # the filing audit names sessions: it goes too
+        except OSError:
+            pass
         raise
     _write_json(path, feed, indent=1)
+    old = _read_json(FL.export_file())
+    if not isinstance(old, dict) or old.get("sessions") != rows:
+        FL.write_export(rows, feed["updated"])  # only when a row changed
     return path
 
 

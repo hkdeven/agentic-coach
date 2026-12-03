@@ -77,6 +77,29 @@ Costs are grouped by project (how a project gets its name is in the [Guide](GUID
 }
 ```
 
+### File a session by what it discussed
+
+A session started in one project's folder is often about another. Give a rule a `content` list and it also takes any session that discussed one of those words, wherever the session was started:
+
+```json
+{
+ "projects": [
+  {"name": "Billing service", "match": ["billing-service"], "content": ["billing-service", "billing service", "invoices api"]},
+  {"name": "Shop website", "match": ["widget-shop"]}
+ ],
+ "catch_all_project": "Shop website"
+}
+```
+
+- The order of the list is the precedence. A rule higher up takes a session that a lower rule also fits, whether the lower rule fits by folder, title or content. A whole session goes to one project.
+- What counts as discussed: a prompt you typed, Claude's reply text, the brief Claude wrote for an agent, and the file paths, folders, search patterns and shell commands of its tool calls. What never counts: system reminders, injected CLAUDE.md and memory text, skill text, compaction summaries, tool results and Claude's thinking. Every session carries that text, so a word found only there says nothing. In Claude's own text a word that follows a prohibition in the same sentence ("do not push, never touch the billing service") does not count either.
+- A word matches whole and without regard to case: `dms` matches "the DMS" and "IQ-Allied-DMS", not "roadmaps".
+- One typed mention is enough. When you never typed the word, Claude must have used it 10 times or more, and 8 times or more for every 1,000 lines of the transcript, so a to-do list in a long session does not move it. `"content_min": 20` on a rule changes the first figure for that rule.
+- A passing mention does not take a session from what it was mostly about: a rule whose words come to under a fifth of the most-mentioned rule's is skipped, and the reason says so ("only in passing: Billing service 2").
+- `catch_all_project`: the project for every session that fits no rule. With it set, no session is named after its folder or its title any more.
+
+The coach page lists every session with its project and the reason in plain words (Overview, Sessions), and the same rows are kept in `~/.claude/coach/state/session-projects.json`. A session filed wrongly is fixed with a pin (`session_projects`, below). After a change to the rules every session is filed again: the Overview at once, the Cost view and the weekly cost table at the next recap, or now with `python3 <plugin>/coach/ledger.py backfill --rebuild`. Sessions whose transcripts are gone cannot be read again: they keep their project, or go to the catch-all when their old name is no longer one the rules can give.
+
 Two more keys, both optional:
 
 - `session_projects`: pin one session to a project by its id. It wins over every rule. The key is the full session id or its first 8 or more characters.
@@ -204,6 +227,7 @@ Every key `config.json` can hold, all optional:
 | `projects` | your own project rules |
 | `session_projects` | pin a session to a project by id |
 | `other_project` | one shared name for chats with no folder and no matching rule |
+| `catch_all_project` | the project for every session that fits no rule |
 | `exclude` | work that is never shown |
 | `only_account` | show one Claude account only (short form) |
 | `unknown_account` | `include` or `exclude` sessions with no account record |
