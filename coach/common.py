@@ -224,6 +224,8 @@ def load_config():
                     clean["content"] = content
                     if isinstance(rule.get("content_min"), int) and rule["content_min"] > 0:
                         clean["content_min"] = rule["content_min"]
+                    if rule.get("any_mention") is True:
+                        clean["any_mention"] = True
                 cfg["projects"].append(clean)
     pins = raw.get("session_projects")
     for key, name in (pins.items() if isinstance(pins, dict) else []):
