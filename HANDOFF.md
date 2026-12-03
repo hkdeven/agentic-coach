@@ -10,15 +10,23 @@ Done:
 - Every period lists every project (no top three and Other), in `live.json` and on the Overview.
 - Overview, Sessions: one row per session for the period picked, with title, date, project, reason and cost; a project menu and sortable headings. The same rows are in `~/.claude/coach/state/session-projects.json`.
 - History: the live feed files every session again as soon as the rules or the plugin version change; the ledger does at the next recap (or `ledger.py backfill --rebuild`). Counts are cached per transcript in `filing-cache.json`; a warm run is about 0.6 seconds, the first run after a change of words reads every transcript once (about 20 seconds here).
-- 771 tests pass (30 new in `tests/test_filing.py`).
+- 778 tests pass (37 new in `tests/test_filing.py`).
 
-Deven's `~/.claude/coach/config.json` was changed the same day (backup `config.json.bak-2026-12-03`): new rule order, a Documentation Hub project, A360 as catch-all, the stray "klein-welgeluk means Manufacturing tool" rule removed, four pins. Until 1.7.0 is installed the old code reads that file by folder and title only.
+Deven's `~/.claude/coach/config.json` was changed the same day (backup `config.json.bak-2026-12-03`): new rule order, a Documentation Hub project, A360 as catch-all, the stray "klein-welgeluk means Manufacturing tool" rule removed, five pins. Until 1.7.0 is installed the old code reads that file by folder and title only.
 
 Judgement calls to confirm with Deven:
 - One typed mention files a session ("A360 v1.8 continuation", $2,174, goes to DMS on 5 typed prompts out of a very long session). Claude-only mentions need 10 or more and 8 per 1,000 transcript lines.
 - A higher rule is skipped when its words are under a fifth of the top rule's ("DMS integration with a360" stays DMS though the manufacturing tool was typed once).
 - Allied plugins and a title or folder rule for Documentation Hub sit above the content rules, because coach recaps name every project and docs sessions name every product. Documentation Hub's content words sit fourth, as asked, so docs sessions that mostly discuss the DMS or the manufacturing tool file there unless pinned.
 - The Cost view's split bar still folds small projects into Other (it has four colours).
+
+Verification (Dec 3)
+Ran: python3 -m unittest discover -s tests (exit 0: 778 tests, 37 new in tests/test_filing.py)
+Exercised: the built page in headless Chrome from a scratch copy of the coach home (real transcripts, read only): Overview at 1440 wide, light and dark; Sessions table project menu, sort by a heading, show all, period switch; no sideways page scroll at 500 wide. Refile of 248 sessions: 74 moved; warm feed run 0.6 s, cold 18 s.
+Review: 2 subagents on the diff, 2 rounds. Fixed 12 (among them: a non-discussed rule could mark another as passing, projects.py; a hidden session's closed ledger days shown, live.py use_ledger; a pin ignored for a gone transcript, live.py judge; a list bullet hiding later mentions, filing.py). Dismissed 5 (same-size transcript rewrite: the live reader has the same limit; counts ignore exclude_dates: counts only, never text; a typed prohibition counts: the person's own words are the topic; fallback-path day mismatch after midnight; compute_days does not save the count cache: others do).
+Not verified: the round 2 fixes had no third review; the published claude.ai page; a real phone (headless Chrome stops at 500 wide); the menu bar app against a live.json with more than four project rows; the installed plugin (the code runs only from the branch until merged).
+
+Gotcha: `Edit`-style tools may turn `\uXXXX` inside the page's JavaScript into the real character; the page must keep the escape.
 
 ## Waiting for Deven
 - Merge `feat/coach-project-filing` and update the plugin; the next recap then refiles the ledger.
