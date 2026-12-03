@@ -24,7 +24,8 @@ Order, first hit wins:
      few words in a long session are a to-do list or a person's job title, not
      the topic). A passing mention
      does not take a session from what it was mostly about: a rule whose words
-     come to under PASSING_SHARE of the most-mentioned rule's is skipped.
+     come to under PASSING_SHARE of the most-mentioned rule's is skipped, unless
+     the rule says "any_mention": true (then one discussed mention is enough).
   b. config.json key "catch_all_project", when set: every session that fits no
      rule is filed under it, and c, d and e below are not used;
   c. a folder inside a git checkout or worktree: the main repository's folder
@@ -60,7 +61,7 @@ def _matches(pattern, text):
     return pattern in text
 
 
-FILING = 1              # raise it when the way a session is filed changes: every session is then filed again
+FILING = 2              # raise it when the way a session is filed changes: every session is then filed again
 CONTENT_MIN = 10        # mentions by Claude needed when the person never typed the word
 CONTENT_PER_1000 = 8    # and at least this many of them for every 1,000 lines of the transcript
 LINES_KEY = "#lines"    # in a content mapping: how many lines the transcript has
@@ -140,7 +141,7 @@ def by_rule_why(rules, folder, title, titles=(), content=None):
         why = _match_reason(rule, folder, texts)
         if not why and ev and _discussed(rule, ev, lines):
             n = sum(ev[0])
-            if n < PASSING_SHARE * top:
+            if n < PASSING_SHARE * top and rule.get("any_mention") is not True:
                 if str(rule["name"]) not in [p[0] for p in passed]:
                     passed.append((str(rule["name"]), n))
                 continue

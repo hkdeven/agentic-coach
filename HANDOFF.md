@@ -66,3 +66,4 @@ Known limits: older weekly reports that name a session in plain text keep it; ol
 
 ## Waiting for Deven
 - Nothing.
+- 3 Dec 2026: PR 11 (content filing, all projects listed, Sessions table) merged and live on 1.7.0; the live feed needed ~/.claude/coach/live.path removed and a forced write to move to the new version. 1.7.1: a rule with "any_mention": true is never skipped as a passing mention (Deven: any mention of the manufacturing tool takes a DMS session); Claude-only mentions still need the 10-mention threshold. Open: live.path does not move on a plugin update by itself; published coach page and menu bar app not checked.
