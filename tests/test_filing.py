@@ -203,6 +203,15 @@ class Precedence(unittest.TestCase):
         recs = [user("the manufacturing tool, the manufacturing tool sync")] + [user("the dms %d" % i) for i in range(5)]
         self.assertEqual(file_it(*recs)[0], "Manufacturing tool")
 
+    def test_a_rule_marked_any_mention_is_never_passing(self):
+        # Deven, 3 Dec 2026: any mention of the manufacturing tool takes a DMS session
+        rules = [dict(r, any_mention=True) if r["name"] == "Manufacturing tool" else r for r in RULES]
+        content = {"manufacturing tool": [1, 0, 0, 0], "dms": [40, 60, 0, 0], PR.LINES_KEY: 900}
+        self.assertEqual(PR.decide("/x/A360", "t", RULES, content=content, catch_all="A360")[0], "DMS")
+        name, why = PR.decide("/x/A360", "t", rules, content=content, catch_all="A360")
+        self.assertEqual(name, "Manufacturing tool")
+        self.assertNotIn("only in passing", why)
+
     def test_only_a_discussed_rule_can_make_another_passing(self):
         # the manufacturing tool typed once; the DMS named 100 times by Claude in a very long
         # session, which is not "discussed": the typed word stands, it is not skipped
