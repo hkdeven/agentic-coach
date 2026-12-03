@@ -59,6 +59,7 @@ _PATH_KEYS = ("file_path", "path", "notebook_path", "cwd", "command", "pattern",
 _ALNUM = re.compile(r"[a-z0-9]")
 # In Claude's own text, a word that follows a prohibition in the same sentence is a
 # standing rule being repeated ("do not push, do not touch the DMS"), not the topic.
+_BREAK = re.compile(r"\n\s*(?:\n|[-*•]\s|\d+[.)]\s)")
 _HANDS_OFF = re.compile(r"\b(?:not|don't|dont|didn't|never|no|nor|without)\b[^.!?;:]*$")
 
 
@@ -120,8 +121,9 @@ class Finder(object):
         if not text:
             return
         guard = source in ("reply", "brief")
-        # for the guard a new line ends a sentence, as a full stop does ("- never push")
-        low = " ".join((text.replace("\n", " . ") if guard else text).lower().split())
+        # for the guard a blank line or a new list item ends a sentence, as a full stop
+        # does ("- never push"); a plain line wrap does not, so "manufacturing\ntool" matches
+        low = " ".join((_BREAK.sub(" . ", text) if guard else text).lower().split())
         at = SOURCES.index(source)
         for term, rx in self.res:
             if term in low:
@@ -330,15 +332,6 @@ class Topics(object):
             return True
         self._load()
         return path in self.files
-
-    def blank(self, path):
-        """Keep nothing of a transcript but how far it was read (work that is never shown)."""
-        if self.files is None or path not in self.files:
-            return
-        e = self.files[path]
-        if e.get("hits") or e.get("cwds"):
-            e["hits"], e["cwds"] = {}, []
-            self.dirty = True
 
     def forget(self, keep):
         """Drop entries of transcripts that are neither on disk nor in keep (paths still shown)."""

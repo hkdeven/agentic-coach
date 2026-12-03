@@ -218,6 +218,8 @@ class Precedence(unittest.TestCase):
     def test_a_prohibition_on_one_line_does_not_hide_the_next_lines(self):
         text = "Rules:\n- never push\n- close your tabs\nThe DMS upload fails with a 500\nno doubt the DMS is down"
         self.assertEqual(hits(asst(text))["dms"], [0, 1, 0, 0])
+        # a plain line wrap is not a sentence end: a two-word name still matches
+        self.assertEqual(hits(asst("the manufacturing\ntool sync"))["manufacturing tool"], [0, 1, 0, 0])
 
     def test_a_pin_always_wins(self):
         name, why = file_it(user("the manufacturing tool and the DMS"), sid="9a70aa95-9dfa",
@@ -421,16 +423,35 @@ class Ledger(Home):
         LV.use_ledger(tot, led, TODAY, {"s-hid": None}, set(["A360"]), "A360")
         self.assertEqual(list(tot.days["2026-09-01"]), ["s-ok"])
 
-    def test_an_excluded_session_leaves_no_counts_behind(self):
+    def test_a_session_excluded_by_its_content_project_stays_out_and_comes_back_right(self):
         self.seed()
         self.config(projects=RULES, catch_all_project="A360", exclude=[{"match": ["DMS"]}])
+        for _run in range(2):                           # also on a run that reads nothing new
+            rows = []
+            self.feed(rows)
+            self.assertNotIn("bbbbbbbb", [r["id"][:8] for r in rows])
+        led, _ = L.update(TODAY, TODAY, self.projects)  # the ledger agrees: no row for it
+        self.assertNotIn("bbbbbbbb-0002", led["days"][TODAY]["sessions"])
+        with open(F.cache_file()) as fh:
+            self.assertNotIn("/work/A360", fh.read().replace(self.projects, ""))   # counts, no folder
+        self.config(projects=RULES, catch_all_project="A360")
         rows = []
         self.feed(rows)
-        self.assertNotIn("bbbbbbbb", [r["id"][:8] for r in rows])
-        with open(F.cache_file()) as fh:
-            kept = json.load(fh)["files"]
-        entry = [e for p, e in kept.items() if "bbbbbbbb" in p][0]
-        self.assertEqual((entry["hits"], entry.get("cwds")), ({}, []))
+        self.assertEqual(dict((r["id"][:8], r["project"]) for r in rows)["bbbbbbbb"], "DMS")
+
+    def test_a_gone_transcript_keeps_its_content_project_unless_pinned(self):
+        self.seed()
+        self.feed()
+        os.remove(os.path.join(self.projects, "-work-A360", "bbbbbbbb-0002.jsonl"))
+        more = RULES + [{"name": "Zones", "match": ["zzz"], "content": ["zones module"]}]
+        self.config(projects=more, catch_all_project="A360")       # new words: the counts start over
+        rows = []
+        self.feed(rows)
+        self.assertEqual(dict((r["id"][:8], r["project"]) for r in rows)["bbbbbbbb"], "DMS")
+        self.config(projects=more, catch_all_project="A360", session_projects={"bbbbbbbb": "ACV"})
+        rows = []
+        self.feed(rows)
+        self.assertEqual(dict((r["id"][:8], r["project"]) for r in rows)["bbbbbbbb"], "ACV")
 
     def test_a_session_that_moves_takes_its_earlier_days_along(self):
         day1 = "2026-11-22"

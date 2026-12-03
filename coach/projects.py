@@ -67,6 +67,7 @@ LINES_KEY = "#lines"    # in a content mapping: how many lines the transcript ha
 PASSING_SHARE = 0.2     # under this share of the most-mentioned rule's words: a passing mention
 PINNED = "pinned"
 CATCH_ALL = "no match, catch-all"
+BY_FOLDER = "named after its folder"
 _SOURCE_ORDER = (0, 2, 3, 1)        # prompt, agent brief, tool call, reply: filing.SOURCES indexes
 _SOURCE_WORDS = ("in a prompt", "in a reply", "in an agent brief", "in a tool call")
 
@@ -316,7 +317,7 @@ def decide(folder, title=None, rules=None, no_folder=False, session_id=None,
     if not name and catch_all:
         name, why = catch_all, CATCH_ALL
     if not name and folder:
-        name, why = by_folder(os.path.expanduser(folder)), "named after its folder"
+        name, why = by_folder(os.path.expanduser(folder)), BY_FOLDER
     if not name and other:
         name, why = other, "no folder and no rule"   # one shared row for one-off chats
     if not name:

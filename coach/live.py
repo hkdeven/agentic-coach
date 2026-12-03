@@ -772,18 +772,21 @@ def refresh(projects_dir=None, now=None, cfg=None, scope=None, stats=None):
             gates[main_path] = scope.gate(sid, main_path)
         return gates[main_path]
 
+    names = PR.rule_names(cfg.get("projects"), cfg.get("session_projects"),
+                          cfg.get("catch_all_project"), cfg.get("other_project"))
+
     def judge(path, entry, sid, pdir):
         """Name a session's project and say whether an exclude rule hides it."""
         probe = _Probe(sid, entry["meta"])
         project, why = naming.why(probe, pdir, path)
-        if (str(entry.get("why") or "").startswith("mentions ") and entry.get("project")
+        if (why in (PR.CATCH_ALL, PR.BY_FOLDER) and entry.get("project") in names
+                and str(entry.get("why") or "").startswith("mentions ")
                 and not naming.topics.known(path) and not os.path.exists(path)):
-            # filed by what it discussed, and neither the transcript nor its counts are
-            # left to read that again (the list of words changed): it stays where it is
+            # It was filed by what it discussed, and neither the transcript nor its counts
+            # are left to read that again (the list of words changed). No pin and no rule
+            # claims it now and its project still exists: it stays where it is.
             project, why = entry["project"], entry["why"]
         hidden = bool(entry.get("hidden")) or bool(scope.hidden(probe, pdir, project))
-        if hidden:
-            naming.topics.blank(path)           # no counts and no folder kept for hidden work
         changed = (entry.get("project") != project or bool(entry.get("hidden")) != hidden
                    or entry.get("why") != why)
         entry["project"], entry["hidden"], entry["why"] = project, hidden, why
