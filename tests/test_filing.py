@@ -203,6 +203,22 @@ class Precedence(unittest.TestCase):
         recs = [user("the manufacturing tool, the manufacturing tool sync")] + [user("the dms %d" % i) for i in range(5)]
         self.assertEqual(file_it(*recs)[0], "Manufacturing tool")
 
+    def test_only_a_discussed_rule_can_make_another_passing(self):
+        # the manufacturing tool typed once; the DMS named 100 times by Claude in a very long
+        # session, which is not "discussed": the typed word stands, it is not skipped
+        content = {"manufacturing tool": [1, 0, 0, 0], "dms": [0, 100, 0, 0], PR.LINES_KEY: 50000}
+        self.assertEqual(PR.decide("/x/A360", "t", RULES, content=content, catch_all="A360")[0],
+                         "Manufacturing tool")
+
+    def test_a_word_written_twice_in_a_rule_counts_once(self):
+        rules = [{"name": "DMS", "match": [], "content": ["dms", "DMS", " Dms "]}]
+        content = {"dms": [0, 5, 0, 0], PR.LINES_KEY: 100}
+        self.assertEqual(PR.decide("/x/A360", "t", rules, content=content, catch_all="A360")[0], "A360")
+
+    def test_a_prohibition_on_one_line_does_not_hide_the_next_lines(self):
+        text = "Rules:\n- never push\n- close your tabs\nThe DMS upload fails with a 500\nno doubt the DMS is down"
+        self.assertEqual(hits(asst(text))["dms"], [0, 1, 0, 0])
+
     def test_a_pin_always_wins(self):
         name, why = file_it(user("the manufacturing tool and the DMS"), sid="9a70aa95-9dfa",
                             pins={"9a70aa95": "ACV"})
@@ -396,6 +412,36 @@ class Ledger(Home):
         self.assertEqual(rows["s-old"]["project"], "A360")
         self.assertEqual((rows["s-now"]["project"], rows["s-now"]["title"]), ("DMS", "Upload"))
         self.assertEqual(rows["s-acv"]["project"], "ACV")
+
+    def test_a_ledger_row_of_a_session_hidden_now_is_not_shown(self):
+        tot = LV.Totals()
+        led = {"days": {"2026-09-01": {"total": 10, "sessions": {
+            "s-hid": {"project": "A360", "scheduled": False, "models": {MODEL: [[1, 9, 0, 0, 0], [0] * 5]}},
+            "s-ok": {"project": "A360", "scheduled": False, "models": {MODEL: [[1, 9, 0, 0, 0], [0] * 5]}}}}}}
+        LV.use_ledger(tot, led, TODAY, {"s-hid": None}, set(["A360"]), "A360")
+        self.assertEqual(list(tot.days["2026-09-01"]), ["s-ok"])
+
+    def test_an_excluded_session_leaves_no_counts_behind(self):
+        self.seed()
+        self.config(projects=RULES, catch_all_project="A360", exclude=[{"match": ["DMS"]}])
+        rows = []
+        self.feed(rows)
+        self.assertNotIn("bbbbbbbb", [r["id"][:8] for r in rows])
+        with open(F.cache_file()) as fh:
+            kept = json.load(fh)["files"]
+        entry = [e for p, e in kept.items() if "bbbbbbbb" in p][0]
+        self.assertEqual((entry["hits"], entry.get("cwds")), ({}, []))
+
+    def test_a_session_that_moves_takes_its_earlier_days_along(self):
+        day1 = "2026-11-22"
+        self.transcript("aaaaaaaa-0001", [user("fix the search bar", ep=at(day1, 9)),
+                                          asst("Fixed.", mid="m1", ep=at(day1, 9, 1))])
+        L.update(day1, day1, self.projects)
+        self.transcript("aaaaaaaa-0001", [user("now the dms upload", ep=at(TODAY, 9)),
+                                          asst("Done.", mid="m2", ep=at(TODAY, 9, 1))], append=True)
+        led, _result = L.update(TODAY, TODAY, self.projects)
+        self.assertEqual([led["days"][d]["sessions"]["aaaaaaaa-0001"]["project"] for d in (day1, TODAY)],
+                         ["DMS", "DMS"])
 
 
 class Page(Home):

@@ -60,6 +60,7 @@ def _matches(pattern, text):
     return pattern in text
 
 
+FILING = 1              # raise it when the way a session is filed changes: every session is then filed again
 CONTENT_MIN = 10        # mentions by Claude needed when the person never typed the word
 CONTENT_PER_1000 = 8    # and at least this many of them for every 1,000 lines of the transcript
 LINES_KEY = "#lines"    # in a content mapping: how many lines the transcript has
@@ -89,8 +90,13 @@ def content_evidence(rule, content):
     name in the reason: (counts, word, source index). None when it has none."""
     counts = [0, 0, 0, 0]
     per = []
+    seen = set()
     for term in _list(rule.get("content")):
-        got = (content or {}).get(" ".join(term.lower().split()))
+        key = " ".join(term.lower().split())
+        if key in seen:
+            continue                 # "dms" and "DMS" are one word: counted once
+        seen.add(key)
+        got = (content or {}).get(key)
         if isinstance(got, (list, tuple)) and len(got) == 4 and sum(got):
             per.append((term, got))
             for i in range(4):
@@ -122,9 +128,12 @@ def by_rule_why(rules, folder, title, titles=(), content=None):
     texts = [title] + [t for t in titles or () if t and t != title]
     rules = [r for r in rules or [] if isinstance(r, dict) and r.get("name")]
     evidence = [content_evidence(r, content) if content else None for r in rules]
-    top = max([sum(ev[0]) for ev in evidence if ev] or [0])
     lines = (content or {}).get(LINES_KEY)
     lines = lines if isinstance(lines, int) else 0
+    # the most-mentioned rule among those the session did discuss: a rule that fails
+    # that test cannot make another rule's words "passing"
+    top = max([sum(ev[0]) for r, ev in zip(rules, evidence) if ev and _discussed(r, ev, lines)]
+              or [0])
     passed = []                     # rules higher up that the session only mentioned in passing
     for rule, ev in zip(rules, evidence):
         why = _match_reason(rule, folder, texts)

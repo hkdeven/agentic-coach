@@ -3127,8 +3127,9 @@ def build_page(reports_dir, projects_dir=None, today=None, scan=True, ledger_pat
     filed = []
     live = guarded(live_view, guarded(load_live, filed), hide)
     cost, cost_graphs = load_cost(reports_dir, today, ledger_path, hide, live)
-    old_titles = (guarded(digest_titles, reports_dir, hide) or ({}, set()))[0] if filed else {}
-    sessions = guarded(session_view, filed, today, hide, old_titles) if live else None
+    # a session only a digest shows as left out (its transcript is gone) gets no row either
+    old_titles, gone = (guarded(digest_titles, reports_dir, hide) or ({}, set())) if filed else ({}, set())
+    sessions = guarded(session_view, filed, today, hide.plus(gone), old_titles) if live else None
     cost_html = "" if cost else (
         '<div class="empty"><p class="empty-title">No cost data yet.</p>'
         '<p>Costs appear after the next recap, which also records every day still '

@@ -255,14 +255,17 @@ def naming_sig(naming=None):
     """A short fingerprint of everything that decides a session's project. The ledger is
     stamped with it; when it changes, the next update files every session again."""
     naming = naming or E.Naming()
-    blob = json.dumps([naming.rules, naming.pins, naming.other, naming.catch_all,
-                       PR.CONTENT_MIN, PR.CONTENT_PER_1000, PR.PASSING_SHARE], sort_keys=True).encode("utf-8")
+    blob = json.dumps([naming.rules, naming.pins, naming.other, naming.catch_all, PR.FILING,
+                       PR.CONTENT_MIN, PR.CONTENT_PER_1000, PR.PASSING_SHARE],
+                      sort_keys=True).encode("utf-8")
     return hashlib.sha256(blob).hexdigest()[:12]
 
 
-def refile(led, scanned, names=(), catch_all=None):
+def refile(led, scanned, names=(), catch_all=None, only_scanned=False):
     """File every row again after the project rules changed. Returns (how many rows
-    moved, the days they are on).
+    moved, the days they are on). only_scanned: touch only the sessions the scan
+    read (an everyday update: a session that came to discuss another project takes
+    it on its earlier days too, so its cost is never split over two projects).
 
     A session has one project. A session the scan read takes the project and the
     reason the scan gave it, on every day it has a row, closed days too (only the
@@ -280,6 +283,8 @@ def refile(led, scanned, names=(), catch_all=None):
         for sid, sess in entry["sessions"].items():
             if sid in now:
                 project, why = now[sid]
+            elif only_scanned:
+                continue
             elif catch_all and sess["project"] not in names:
                 project, why = catch_all, PR.CATCH_ALL + " (transcript gone)"
             else:
@@ -609,11 +614,12 @@ def update(first, last, projects_dir=None, rules=None, path=None, exclude=None, 
         scanned = scan(projects_dir, min(first, max(led["days"])), last, rules=rules,
                        info=info, scope=scope)
     removed = _apply_scope(led, scope, info, reset=full)
-    moved = refile(led, scanned, info.get("names") or (), info.get("catch_all")) if renamed else None
+    moved = refile(led, scanned, info.get("names") or (), info.get("catch_all"),
+                   only_scanned=not renamed)
     result = upsert(led, scanned, restore=_restorable(led, info) if full else ())
     if renamed:
         result["refiled"] = moved[0]
-        result["replaced"] = sorted(set(result["replaced"]) | moved[1])
+    result["replaced"] = sorted(set(result["replaced"]) | moved[1])
     if full and rules is None:
         led["naming"] = info.get("naming")
     _note_excluded(led, scope, info, full=full)

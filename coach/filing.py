@@ -119,14 +119,15 @@ class Finder(object):
     def count(self, text, source, hits):
         if not text:
             return
-        low = " ".join(text.lower().split())
-        at = SOURCES.index(source)
         guard = source in ("reply", "brief")
+        # for the guard a new line ends a sentence, as a full stop does ("- never push")
+        low = " ".join((text.replace("\n", " . ") if guard else text).lower().split())
+        at = SOURCES.index(source)
         for term, rx in self.res:
             if term in low:
                 n = 0
                 for m in rx.finditer(low):
-                    if guard and _HANDS_OFF.search(low, max(0, m.start() - 160), m.start()):
+                    if guard and _HANDS_OFF.search(low, max(0, m.start() - 120), m.start()):
                         continue                 # "do not touch the DMS": a rule, not the topic
                     n += 1
                 if n:
@@ -182,9 +183,12 @@ def feed(d, finder, entry):
     if d.get("isSidechain"):
         return
     cwd = d.get("cwd")
-    if isinstance(cwd, str) and cwd and cwd != entry.get("cwd"):
-        entry["cwd"] = cwd                   # each folder the session worked in counts once
-        finder.count(cwd, "path", hits)
+    if isinstance(cwd, str) and cwd:
+        # each folder the session worked in counts once; only a fingerprint of it is kept
+        key = hashlib.md5(cwd.encode("utf-8", "replace")).hexdigest()[:10]
+        if key not in entry.setdefault("cwds", []):
+            entry["cwds"].append(key)
+            finder.count(cwd, "path", hits)
     if t == "user":
         finder.count(_typed(d), "prompt", hits)
     elif t == "attachment":
@@ -319,6 +323,22 @@ class Topics(object):
         out = dict(entry["hits"])
         out[LINES_KEY] = entry.get("lines", 0)
         return out
+
+    def known(self, path):
+        """True when the cache holds counts for this transcript."""
+        if not self.finder.terms:
+            return True
+        self._load()
+        return path in self.files
+
+    def blank(self, path):
+        """Keep nothing of a transcript but how far it was read (work that is never shown)."""
+        if self.files is None or path not in self.files:
+            return
+        e = self.files[path]
+        if e.get("hits") or e.get("cwds"):
+            e["hits"], e["cwds"] = {}, []
+            self.dirty = True
 
     def forget(self, keep):
         """Drop entries of transcripts that are neither on disk nor in keep (paths still shown)."""

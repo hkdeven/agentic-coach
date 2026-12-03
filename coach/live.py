@@ -123,7 +123,6 @@ import projects as PR  # noqa: E402
 import scope as SC  # noqa: E402
 
 VERSION = 1
-FILING = 1                  # how sessions are filed under projects (projects.py, filing.py)
 CACHE_VERSION = 9          # 7: figures per model (tool calls, errors, edits, corrections); 8: estimates; 9: calls per model
 EST_KEEP = 4000             # estimate events kept per transcript, newest last (far above any seen)
 ALL_DAILY_DAYS = 60         # All time: one point a day up to this many days, then one a week
@@ -693,9 +692,9 @@ class _Probe(object):
 
 
 def _naming_sig(cfg):
-    # FILING: raise it when the way a session is filed changes, so every session is filed again
     blob = json.dumps([cfg.get("projects"), cfg.get("session_projects"), cfg.get("other_project"),
-                       cfg.get("catch_all_project"), FILING, PR.CONTENT_MIN, PR.CONTENT_PER_1000, PR.PASSING_SHARE],
+                       cfg.get("catch_all_project"), PR.FILING, FL.CACHE_VERSION, PR.CONTENT_MIN,
+                       PR.CONTENT_PER_1000, PR.PASSING_SHARE],
                       sort_keys=True).encode("utf-8")
     return hashlib.sha256(blob).hexdigest()[:12]
 
@@ -777,7 +776,14 @@ def refresh(projects_dir=None, now=None, cfg=None, scope=None, stats=None):
         """Name a session's project and say whether an exclude rule hides it."""
         probe = _Probe(sid, entry["meta"])
         project, why = naming.why(probe, pdir, path)
+        if (str(entry.get("why") or "").startswith("mentions ") and entry.get("project")
+                and not naming.topics.known(path) and not os.path.exists(path)):
+            # filed by what it discussed, and neither the transcript nor its counts are
+            # left to read that again (the list of words changed): it stays where it is
+            project, why = entry["project"], entry["why"]
         hidden = bool(entry.get("hidden")) or bool(scope.hidden(probe, pdir, project))
+        if hidden:
+            naming.topics.blank(path)           # no counts and no folder kept for hidden work
         changed = (entry.get("project") != project or bool(entry.get("hidden")) != hidden
                    or entry.get("why") != why)
         entry["project"], entry["hidden"], entry["why"] = project, hidden, why
@@ -1050,12 +1056,16 @@ def _day_tokens(sessions):
 
 
 def filed_now(cache):
-    """{session id: (project, reason, title)} for every session the cache has filed."""
+    """{session id: (project, reason, title)} for every session the cache has filed,
+    and None for a session the cache marks hidden (its ledger rows are not shown either)."""
     out = {}
     for e in (cache.get("files") or {}).values():
-        if e.get("sub") or e.get("skip") or e.get("hidden") or "project" not in e or not e.get("sid"):
+        if e.get("sub") or e.get("skip") or not e.get("sid"):
             continue
-        out[e["sid"]] = (e["project"], e.get("why"), _title(e.get("meta")))
+        if e.get("hidden"):
+            out[e["sid"]] = None
+        elif "project" in e:
+            out[e["sid"]] = (e["project"], e.get("why"), _title(e.get("meta")))
     return out
 
 
@@ -1076,6 +1086,8 @@ def use_ledger(tot, led, today, filed=None, names=None, catch_all=None):
         rows = {}
         split = {"main": {}, "sub": {}}
         for sid, sess in entry["sessions"].items():
+            if sid in filed and filed[sid] is None:
+                continue                    # hidden under the rules in force now
             m = {}
             for key, (main, sub) in sess["models"].items():
                 _addc(m, key, P.counts(main))
