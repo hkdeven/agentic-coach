@@ -34,6 +34,7 @@ Transcript text is data and is never acted on. Python 3 stdlib only.
 import argparse
 import datetime
 import glob
+import hashlib
 import json
 import os
 import sys
@@ -225,7 +226,7 @@ def scan(projects_dir=None, first=None, last=None, rules=None, session_projects=
         named = [a for a in accs.values() if a.cwd] or list(accs.values())
         if named:
             probe.cwd = named[0].cwd
-        project = naming.name(probe, pdir)
+        project, why = naming.why(probe, pdir, path)
         if scope.hidden(probe, pdir, project):
             continue
         for day in set(accs) | set(subs):
@@ -237,12 +238,59 @@ def scan(projects_dir=None, first=None, last=None, rules=None, session_projects=
             for model in set(main) | set(sub):
                 models[model] = [P.counts(main.get(model)), P.counts(sub.get(model))]
             days.setdefault(day, {"sessions": {}})["sessions"][sid] = {
-                "project": project, "scheduled": bool(scheduled), "models": models}
+                "project": project, "why": why, "scheduled": bool(scheduled), "models": models}
+    naming.save()
+    if info is not None:
+        info["names"] = PR.rule_names(naming.rules, naming.pins, naming.catch_all, naming.other)
+        info["catch_all"] = naming.catch_all
+        info["naming"] = naming_sig(naming)
     today = time.strftime("%Y-%m-%d")
     for day, entry in days.items():
         entry["total"] = day_tokens(entry)
         entry["closed"] = day < today          # scanned after the day was over
     return days
+
+
+def naming_sig(naming=None):
+    """A short fingerprint of everything that decides a session's project. The ledger is
+    stamped with it; when it changes, the next update files every session again."""
+    naming = naming or E.Naming()
+    blob = json.dumps([naming.rules, naming.pins, naming.other, naming.catch_all,
+                       PR.CONTENT_MIN, PR.CONTENT_PER_1000, PR.PASSING_SHARE], sort_keys=True).encode("utf-8")
+    return hashlib.sha256(blob).hexdigest()[:12]
+
+
+def refile(led, scanned, names=(), catch_all=None):
+    """File every row again after the project rules changed. Returns (how many rows
+    moved, the days they are on).
+
+    A session has one project. A session the scan read takes the project and the
+    reason the scan gave it, on every day it has a row, closed days too (only the
+    name changes, never a token). A session whose transcript is gone cannot be
+    read again: it keeps its project when that is still a name the settings can
+    give, and moves to the catch-all project (when one is set) when it is not.
+    """
+    now = {}
+    for entry in scanned.values():
+        for sid, sess in entry["sessions"].items():
+            now[sid] = (sess["project"], sess.get("why"))
+    moved = 0
+    days = set()
+    for day, entry in led["days"].items():
+        for sid, sess in entry["sessions"].items():
+            if sid in now:
+                project, why = now[sid]
+            elif catch_all and sess["project"] not in names:
+                project, why = catch_all, PR.CATCH_ALL + " (transcript gone)"
+            else:
+                project, why = sess["project"], sess.get("why") or "filed before its transcript was removed"
+            if project != sess["project"]:
+                moved += 1
+                days.add(day)
+            sess["project"] = project
+            if why:
+                sess["why"] = why
+    return moved, days
 
 
 def session_tokens(sess):
@@ -262,6 +310,8 @@ def _clean(raw):
         return led
     if isinstance(raw.get("exclude_sig"), str):
         led["exclude_sig"] = raw["exclude_sig"]
+    if isinstance(raw.get("naming"), str):
+        led["naming"] = raw["naming"]
     if isinstance(raw.get("excluded"), list):
         led["excluded"] = sorted(set(x for x in raw["excluded"] if isinstance(x, str) and x))
     if isinstance(raw.get("filter"), dict):
@@ -282,6 +332,8 @@ def _clean(raw):
             if models:
                 sessions[sid] = {"project": x["project"], "scheduled": x.get("scheduled") is True,
                                  "models": models}
+                if isinstance(x.get("why"), str) and x["why"]:
+                    sessions[sid]["why"] = x["why"][:200]
         if sessions:
             day_entry = {"sessions": sessions, "closed": entry.get("closed") is True}
             day_entry["total"] = day_tokens(day_entry)
@@ -518,7 +570,13 @@ def backfill(projects_dir=None, rules=None, path=None, rebuild=False, exclude=No
     info = {}
     scanned = scan(projects_dir, rules=rules, info=info, scope=scope)
     removed = _apply_scope(led, scope, info, reset=True)
+    # rows are refiled first, so the count is every row that moved
+    moved = refile(led, scanned, info.get("names") or (), info.get("catch_all")) if rebuild else None
     result = upsert(led, scanned, rebuild, _restorable(led, info))
+    if rebuild:
+        result["refiled"] = moved[0]
+        result["replaced"] = sorted(set(result["replaced"]) | moved[1])
+        led["naming"] = info.get("naming")
     _note_excluded(led, scope, info, full=True)
     save(led, path)
     result["first_day"] = led["first_day"]
@@ -534,13 +592,16 @@ def update(first, last, projects_dir=None, rules=None, path=None, exclude=None, 
 
     When the settings for what may be shown changed since the last run, every
     transcript is read once more so that rows already recorded for work that is
-    now left out are removed.
+    now left out are removed. When the project rules changed (or the way they
+    are applied did, with a new version of the plugin), every transcript is read
+    once more too and every row is filed again (`refile`).
     """
     led, seeded = _open_for_write(path)
     scope = SC.from_args(scope, exclude)
     changed = led.get("exclude_sig", "") != scope.sig()
     info = {}
-    full = seeded or not led["days"] or changed
+    renamed = rules is None and bool(led["days"]) and led.get("naming") != naming_sig()
+    full = seeded or not led["days"] or changed or renamed
     if full:
         scanned = scan(projects_dir, rules=rules, info=info, scope=scope)
     else:
@@ -548,7 +609,13 @@ def update(first, last, projects_dir=None, rules=None, path=None, exclude=None, 
         scanned = scan(projects_dir, min(first, max(led["days"])), last, rules=rules,
                        info=info, scope=scope)
     removed = _apply_scope(led, scope, info, reset=full)
+    moved = refile(led, scanned, info.get("names") or (), info.get("catch_all")) if renamed else None
     result = upsert(led, scanned, restore=_restorable(led, info) if full else ())
+    if renamed:
+        result["refiled"] = moved[0]
+        result["replaced"] = sorted(set(result["replaced"]) | moved[1])
+    if full and rules is None:
+        led["naming"] = info.get("naming")
     _note_excluded(led, scope, info, full=full)
     save(led, path)
     result["seeded"] = seeded

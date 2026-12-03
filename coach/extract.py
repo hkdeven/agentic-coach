@@ -28,6 +28,7 @@ import time
 try:
     from . import common as C
     from . import estimates as ES
+    from . import filing as FL
     from . import pricing as P
     from . import projects as PR
     from . import scope as SC
@@ -35,6 +36,7 @@ except ImportError:  # run as a script
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import common as C
     import estimates as ES
+    import filing as FL
     import pricing as P
     import projects as PR
     import scope as SC
@@ -433,11 +435,16 @@ def all_titles(a):
     return list(a.custom_titles) + [t for t in a.titles if t not in a.custom_titles]
 
 
-def project_name(a, pdir, rules, session_projects=None, other=None):
+def project_why(a, pdir, rules, session_projects=None, other=None, content=None, catch_all=None):
+    """(project name, the reason in plain words) for a session."""
     no_folder = not a.cwd and "scratch-workspaces" in (pdir or "")
-    return PR.resolve(a.cwd or "", session_title(a), rules, no_folder=no_folder,
-                      session_id=a.id, session_projects=session_projects, titles=all_titles(a),
-                      other=other)
+    return PR.decide(a.cwd or "", session_title(a), rules, no_folder=no_folder,
+                     session_id=a.id, session_projects=session_projects, titles=all_titles(a),
+                     other=other, content=content, catch_all=catch_all)
+
+
+def project_name(a, pdir, rules, session_projects=None, other=None, content=None, catch_all=None):
+    return project_why(a, pdir, rules, session_projects, other, content, catch_all)[0]
 
 
 def is_excluded(a, pdir, exclude):
@@ -449,17 +456,35 @@ def is_excluded(a, pdir, exclude):
 
 class Naming(object):
     """How sessions are named: project rules, per-session pins and the name for
-    one-off chats. Whatever is not given comes from config.json."""
+    one-off chats, the catch-all project. Whatever is not given comes from config.json.
 
-    def __init__(self, rules=None, session_projects=None, other=None, cfg=None):
+    path, where a caller has it, is the session's transcript: rules with content
+    words are tested against what it discussed (filing.py, which keeps its own
+    cache; call save() once the sessions are named). Without a path the counts
+    already in that cache for the session are used."""
+
+    def __init__(self, rules=None, session_projects=None, other=None, cfg=None, catch_all=None):
         if rules is None or session_projects is None:
             cfg = cfg if cfg is not None else C.load_config()
         self.rules = cfg.get("projects") if rules is None else rules
         self.pins = cfg.get("session_projects") if session_projects is None else session_projects
         self.other = other if other is not None else (cfg or {}).get("other_project")
+        self.catch_all = catch_all if catch_all is not None else (cfg or {}).get("catch_all_project")
+        self.topics = FL.Topics(rules=self.rules or [])
 
-    def name(self, a, pdir):
-        return project_name(a, pdir, self.rules, self.pins, self.other)
+    def why(self, a, pdir, path=None):
+        """(project name, the reason in plain words)."""
+        sid = getattr(a, "id", None)
+        if path is None and pdir and sid and self.topics.finder.terms:
+            path = os.path.join(C.PROJECTS_DIR, pdir, sid + ".jsonl")
+        return project_why(a, pdir, self.rules, self.pins, self.other,
+                           self.topics.hits(path), self.catch_all)
+
+    def name(self, a, pdir, path=None):
+        return self.why(a, pdir, path)[0]
+
+    def save(self):
+        self.topics.save()
 
 
 # ---------- scanning ----------
@@ -955,7 +980,7 @@ def run(since, until, session=None, project=None, max_bytes=150000,
             if scope.emptied(sid, gate):
                 hidden.add(sid[:8])       # a date or account rule left nothing of it
             continue
-        a.project = naming.name(a, pdir)
+        a.project = naming.name(a, pdir, path)
         if scope.hidden(a, pdir, a.project):
             hidden.add(sid[:8])           # dropped whole: no totals, no prompts, no project
             continue
@@ -973,6 +998,7 @@ def run(since, until, session=None, project=None, max_bytes=150000,
                 g["len"] += p["len"]
                 if a.id[:8] not in g["sessions"]:
                     g["sessions"].append(a.id[:8])
+    naming.save()
 
     totals = collections.OrderedDict()
     totals["sessions"] = len(accs)

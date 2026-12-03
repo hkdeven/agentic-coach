@@ -1,5 +1,28 @@
 # agentic-coach handoff
 
+## 2026-12-03: 1.7.0, sessions filed by what they discussed, and a Sessions audit table
+
+Asked by Deven: file sessions under the right project and let him audit the filing. Branch `feat/coach-project-filing` (worktree `~/Code/Personal/.worktrees/coach-project-filing`), pushed, no PR. Not live: the installed plugin is still 1.6.0 until this merges and the plugin updates.
+
+Done:
+- A project rule can carry `content` words; a session that discussed one is filed under that rule wherever it was started (`coach/filing.py` counts them, `coach/projects.py` decides). The order of `projects` is the precedence. `catch_all_project` takes every session no rule fits. Details in `docs/SETTINGS.md`, "File a session by what it discussed".
+- Counted: typed prompts, Claude's replies, agent briefs, tool-call paths and commands. Never counted: system reminders, CLAUDE.md, memory and skill text, compaction summaries, tool results, thinking, and a word after a prohibition in Claude's own text ("never touch the DMS").
+- Every period lists every project (no top three and Other), in `live.json` and on the Overview.
+- Overview, Sessions: one row per session for the period picked, with title, date, project, reason and cost; a project menu and sortable headings. The same rows are in `~/.claude/coach/state/session-projects.json`.
+- History: the live feed files every session again as soon as the rules or the plugin version change; the ledger does at the next recap (or `ledger.py backfill --rebuild`). Counts are cached per transcript in `filing-cache.json`; a warm run is about 0.6 seconds, the first run after a change of words reads every transcript once (about 20 seconds here).
+- 771 tests pass (30 new in `tests/test_filing.py`).
+
+Deven's `~/.claude/coach/config.json` was changed the same day (backup `config.json.bak-2026-12-03`): new rule order, a Documentation Hub project, A360 as catch-all, the stray "klein-welgeluk means Manufacturing tool" rule removed, four pins. Until 1.7.0 is installed the old code reads that file by folder and title only.
+
+Judgement calls to confirm with Deven:
+- One typed mention files a session ("A360 v1.8 continuation", $2,174, goes to DMS on 5 typed prompts out of a very long session). Claude-only mentions need 10 or more and 8 per 1,000 transcript lines.
+- A higher rule is skipped when its words are under a fifth of the top rule's ("DMS integration with a360" stays DMS though the manufacturing tool was typed once).
+- Allied plugins and a title or folder rule for Documentation Hub sit above the content rules, because coach recaps name every project and docs sessions name every product. Documentation Hub's content words sit fourth, as asked, so docs sessions that mostly discuss the DMS or the manufacturing tool file there unless pinned.
+- The Cost view's split bar still folds small projects into Other (it has four colours).
+
+## Waiting for Deven
+- Merge `feat/coach-project-filing` and update the plugin; the next recap then refiles the ledger.
+
 ## 2026-12-02: 1.6.0, tokens by model on the Overview
 
 Asked by Deven: total tokens per model and average tokens per model for the selected period; he approved layout A (`docs/mockups/ModelTokensA.dc.html`, laptop board).

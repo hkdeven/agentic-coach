@@ -2585,21 +2585,65 @@ LIVE_LEVELS = ("ok", "warn", "crit")
 _ISO_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}")
 
 
-def load_live():
+def load_live(sessions=None):
     """The live feed as a dict, or None when there is none.
 
     First live.snapshot(), when the coach has that module. When it has not, or
     the call fails or hands back something else, the live.json in the coach
     folder ($COACH_HOME moves it). Neither: None, and the Overview stays empty.
+
+    sessions: an optional list, filled with the feed's row per session (the
+    Sessions table): from the same snapshot, else from the file the live feed
+    keeps them in (state/session-projects.json).
     """
     mod = optional("live")
     snap = getattr(mod, "snapshot", None) if mod is not None else None
-    feed = guarded(snap) if callable(snap) else None
+    rows = []
+    feed = guarded(lambda: snap(sessions=rows)) if callable(snap) else None
+    if not isinstance(feed, dict) and callable(snap):
+        feed = guarded(snap)                 # a live module from before the Sessions table
     if not isinstance(feed, dict):
         feed = read_json(os.path.join(C.coach_home(), "live.json"))
+        kept = read_json(os.path.join(C.coach_home(), "state", "session-projects.json"))
+        rows = kept.get("sessions") if isinstance(kept, dict) else []
     if not isinstance(feed, dict) or feed_is_empty(feed):
         return None
+    if sessions is not None and isinstance(rows, list):
+        sessions.extend(rows)
     return feed
+
+
+SESSION_ROWS_MAX = 3000
+LIVE_PROJECTS_MAX = 200      # the Projects table lists every project of the period
+
+
+def session_view(rows, today, hide=NO_HIDE, titles=None):
+    """The Sessions table's data: one row per session with the project it is filed
+    under, the reason, and its cost per day, plus the first day of each period so the
+    page can add up the days the period buttons pick. None when there are no rows.
+
+    titles: {first 8 characters of an id: title} for sessions the feed has no title
+    for (their transcripts are gone). Work the exclude rules cover is left out."""
+    out = []
+    for r in _rows(rows, SESSION_ROWS_MAX):
+        sid = _txt(r.get("id"), 80) or ""
+        project = _txt(r.get("project"), 60) or "?"
+        title = _txt(r.get("title"), 80) or (titles or {}).get(sid[:8].lower(), "")
+        if not sid or hide.session(sid, [title, project]) or hide.text(title, project):
+            continue
+        days = []
+        for day, usd in sorted(_part(r.get("days")).items()):
+            usd = _fin(usd)
+            if L.is_day(day) and usd is not None and not hide.scope.date_hidden(day):
+                days.append([day, round(max(0, usd), 4)])
+        if days:
+            out.append({"id": sid[:8], "title": cut(title, 70), "project": project,
+                        "reason": _txt(r.get("reason"), 200) or "", "days": days})
+    if not out:
+        return None
+    return {"rows": out,
+            "cut": {"today": today, "week": day_shift(today, -6), "month": day_shift(today, -29),
+                    "all": ""}}
 
 
 def feed_is_empty(feed):
@@ -2870,7 +2914,7 @@ def live_period(p, label, hide=NO_HIDE):
         "projects": add_heat([
             {"name": _txt(r.get("name"), 60) or "?", "sessions": _fin(r.get("sessions")),
              "usd": _fin(r.get("usd")), "share": _rate(r.get("share"))}
-            for r in _rows(p.get("projects"), 4)], "usd"),
+            for r in _rows(p.get("projects"), LIVE_PROJECTS_MAX)], "usd"),   # every project, no fold
         "mcp_servers": add_heat([
             {"name": _txt(r.get("name"), 60) or "?", "calls": _fin(r.get("calls")),
              "tools": _fin(r.get("tools")), "errors": _fin(r.get("errors"))}
@@ -2898,7 +2942,7 @@ def live_view(feed, hide=NO_HIDE):
         p = _part(feed.get("periods")).get(key)
         # "Other" is the feed's word for the projects it folds together, not a name
         if isinstance(p, dict) and not any(hide.text(r.get("name"))
-                                           for r in _rows(p.get("projects"), 60)
+                                           for r in _rows(p.get("projects"), LIVE_PROJECTS_MAX)
                                            if r.get("name") != "Other"):
             periods[key] = live_period(p, label, hide)
     limits = _part(feed.get("limits"))
@@ -3080,14 +3124,17 @@ def build_page(reports_dir, projects_dir=None, today=None, scan=True, ledger_pat
         one = ('<p class="onething"><span class="one-label">Do today</span>'
                '<span class="one-text">%s</span></p>' % md_inline(cap(dailies[0]["items"][0]["do"])))
 
-    live = guarded(live_view, guarded(load_live), hide)
+    filed = []
+    live = guarded(live_view, guarded(load_live, filed), hide)
     cost, cost_graphs = load_cost(reports_dir, today, ledger_path, hide, live)
+    old_titles = (guarded(digest_titles, reports_dir, hide) or ({}, set()))[0] if filed else {}
+    sessions = guarded(session_view, filed, today, hide, old_titles) if live else None
     cost_html = "" if cost else (
         '<div class="empty"><p class="empty-title">No cost data yet.</p>'
         '<p>Costs appear after the next recap, which also records every day still '
         'in your transcripts.</p></div>')
     data = {"dailies": dailies, "weeklies": weeklies,
-            "contextLine": CONTEXT_LINE, "cost": cost, "live": live}
+            "contextLine": CONTEXT_LINE, "cost": cost, "live": live, "sessions": sessions}
     name = (guarded(C.load_config) or {}).get("display_name") or C.DEFAULT_DISPLAY_NAME
     values = {"NAME": esc(name), "NEWEST": esc(newest), "ONE": one, "TRENDS": render_trends(trend, today),
               "BASELINE": render_baseline(summary, details), "DATA": json_for_script(data),
@@ -3566,7 +3613,17 @@ td.n, th.n { text-align: right; white-space: nowrap; }
 /* three tables; the first figure of each row sits over a thin heat bar */
 .ov-row3 { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 10px; align-items: start; }
 .ov-col { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-.ov-acts, .ov-projects, .ov-mcp, .ov-models { padding-bottom: 6px; }
+.ov-acts, .ov-projects, .ov-mcp, .ov-models, .ov-sessions { padding-bottom: 6px; }
+/* Sessions: the audit of which project each session is filed under, and why */
+.ov-sessions .ov-head { align-items: center; }
+.ov-sessions .ov-t .l { text-align: left; white-space: normal; overflow-wrap: anywhere; padding-left: 12px; }
+.ov-sessions .ov-t tbody th { width: 30%; }
+.ov-sessions .ov-t td.why { width: 34%; color: var(--ink-2); }
+.ov-sessions .ov-t td.proj { color: var(--ink); }
+.sortbtn { border: 0; background: none; padding: 0; font: inherit; color: inherit; cursor: pointer; white-space: nowrap; }
+.sortbtn:hover { color: var(--ink); text-decoration: underline; }
+.sortbtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+th[aria-sort="ascending"] .sortbtn, th[aria-sort="descending"] .sortbtn { color: var(--ink); }
 .ov-t { width: 100%; border-collapse: collapse; font-size: 12.5px; }
 .ov-t th, .ov-t td { border: 0; border-top: 1px solid var(--grid); padding: 5px 0 5px 12px; text-align: right; vertical-align: top; white-space: nowrap; min-width: 0; font-size: 12.5px; }
 .ov-t thead th { border-top: 0; padding-block: 4px; font-size: 11.5px; font-weight: 550; color: var(--ink-3); }
@@ -3597,7 +3654,8 @@ td.n, th.n { text-align: right; white-space: nowrap; }
   .items > li { grid-template-columns: 22px minmax(0, 1fr); padding: 12px; }
   .patterns details > ul { margin-left: 14px; }
   /* a table wider than a phone scrolls sideways inside its card */
-  .ov-acts, .ov-projects, .ov-mcp, .ov-models, .cs-top { overflow-x: auto; }
+  .ov-acts, .ov-projects, .ov-mcp, .ov-models, .ov-sessions, .cs-top { overflow-x: auto; }
+  .ov-sessions .ov-t { min-width: 560px; }
   .tt-row { grid-template-columns: minmax(0, 1.2fr) minmax(40px, 1fr) auto auto; gap: 10px; }
   .ov-t td.barcol { width: 84px; min-width: 84px; }
   .hb { width: 84px; }
@@ -4639,6 +4697,90 @@ td.n, th.n { text-align: right; white-space: nowrap; }
             return [[num(r.calls, whole), "main"], [num(r.tools, whole), "mid"], [num(r.errors, whole), r.errors ? "is-warn" : "dim"]];
           }, "No MCP calls in this period"), p)));
   }
+  /* Sessions: every session of the period, the project it is filed under and why. The
+     project menu shows one project; a column heading sorts by that column. */
+  var STIPS = {
+    title: "Every session in this period, the project it is filed under and the reason. A whole session goes to one project.",
+    session: "The session's title, or its id when it has no title.",
+    day: "The last day in this period that the session ran.",
+    project: "The project the session is filed under.",
+    reason: "Why it is filed there: pinned in the settings, a word in its folder path or title, a word the session discussed, or no rule fitting (the catch-all project).",
+    cost: "What the session cost in this period. " + "Cost is API-equivalent at list prices, not a bill."
+  };
+  var SESS_COLS = [["title", "Session", STIPS.session], ["day", "Date", STIPS.day], ["project", "Project", STIPS.project],
+    ["reason", "Reason", STIPS.reason], ["usd", "Cost", STIPS.cost]];
+  var SESS_TOP = 25, sessSort = "usd", sessDown = true, sessProject = "", sessAll = false;
+  function dayText(d) { var m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(d || ""); return m ? MON[Math.max(1, Math.min(12, +m[2])) - 1] + " " + (+m[3]) : ""; }
+  function sessionRows() {
+    var S = D.sessions || {}, from = (S.cut || {})[period] || "", out = [];
+    (S.rows || []).forEach(function (r) {
+      var usd = 0, last = "";
+      (r.days || []).forEach(function (d) { if (d[0] >= from) { usd += d[1]; if (d[0] > last) { last = d[0]; } } });
+      if (last) { out.push({ id: r.id, title: r.title || "Session " + r.id, project: r.project, reason: r.reason || "", usd: usd, day: last }); }
+    });
+    return out;
+  }
+  function redrawSessions(focus) {
+    var old = document.getElementById("ov-sessions"), card = ovSessions();
+    if (old && card && old.parentNode && old.parentNode.replaceChild) { old.parentNode.replaceChild(card, old); }
+    refocus(focus);
+  }
+  function ovSessions() {
+    if (!D.sessions) { return null; }
+    var all = sessionRows(), card = ovCard("ov-sessions", "Sessions", null, STIPS.title), count = {}, names;
+    card.id = "ov-sessions";
+    if (!all.length) { card.appendChild(h("p", { class: "muted", text: "No sessions in this period" })); return card; }
+    all.forEach(function (r) { count[r.project] = (count[r.project] || 0) + 1; });
+    if (sessProject && !count[sessProject]) { sessProject = ""; }
+    names = Object.keys(count).sort(function (a, b) { return count[b] - count[a] || (a < b ? -1 : 1); });
+    var sel = h("select", { id: "os-project", class: "btn", "aria-label": "Show the sessions of one project" });
+    sel.appendChild(h("option", { value: "", text: "All projects (" + whole(all.length) + ")" }));
+    names.forEach(function (n) {
+      var o = h("option", { value: n, text: n + " (" + whole(count[n]) + ")" });
+      if (n === sessProject) { o.selected = true; }
+      sel.appendChild(o);
+    });
+    sel.addEventListener("change", function () { sessProject = sel.value; sessAll = false; redrawSessions("os-project"); });
+    card.firstChild.appendChild(sel);
+    var rows = all.filter(function (r) { return !sessProject || r.project === sessProject; }), max = 0;
+    rows.sort(function (a, b) {
+      var x = a[sessSort], y = b[sessSort], c;
+      if (sessSort === "usd") { c = x - y; } else { x = String(x).toLowerCase(); y = String(y).toLowerCase(); c = x < y ? -1 : x > y ? 1 : 0; }
+      return (sessDown ? -c : c) || b.usd - a.usd || (a.id < b.id ? -1 : 1);
+    });
+    rows.forEach(function (r) { if (r.usd > max) { max = r.usd; } });
+    var head = h("tr", { role: "row" }), body = h("tbody", { role: "rowgroup" });
+    SESS_COLS.forEach(function (c, i) {
+      var on = c[0] === sessSort;
+      var b = h("button", { type: "button", class: "sortbtn", id: "os-sort-" + c[0],
+        text: c[1] + (on ? (sessDown ? " \u2193" : " \u2191") : "") });
+      b.addEventListener("click", function () {
+        if (sessSort === c[0]) { sessDown = !sessDown; } else { sessSort = c[0]; sessDown = c[0] === "usd" || c[0] === "day"; }
+        redrawSessions("os-sort-" + c[0]);
+      });
+      head.appendChild(h("th", { scope: "col", role: "columnheader", title: c[2],
+        class: (c[0] === "usd" ? "main" : "") + (i && i < 4 && c[0] !== "day" ? " l" : ""),
+        "aria-sort": on ? (sessDown ? "descending" : "ascending") : "none" }, b));
+    });
+    (sessAll ? rows : rows.slice(0, SESS_TOP)).forEach(function (r) {
+      var heat = max > 0 ? Math.max(2, Math.round(100 * r.usd / max)) : 0;
+      body.appendChild(h("tr", { role: "row" },
+        h("th", { scope: "row", role: "rowheader", text: r.title }),
+        h("td", { role: "cell", class: "mid", text: dayText(r.day) }),
+        h("td", { role: "cell", class: "l proj", text: r.project }),
+        h("td", { role: "cell", class: "l why", text: r.reason }),
+        h("td", { role: "cell", class: "main barcol" }, h("div", { text: money(r.usd) }),
+          h("div", { class: "hb", "aria-hidden": "true" }, heat ? h("i", { style: "width:" + heat + "%" }) : null))));
+    });
+    card.appendChild(h("table", { class: "ov-t", role: "table" }, h("thead", { role: "rowgroup" }, head), body));
+    if (rows.length > SESS_TOP) {
+      var more = h("button", { type: "button", class: "linkbtn", id: "os-all",
+        text: sessAll ? "First " + SESS_TOP + " only" : "All " + whole(rows.length) + " sessions" });
+      more.addEventListener("click", function () { sessAll = !sessAll; redrawSessions("os-all"); });
+      card.appendChild(h("p", { class: "ct-foot" }, more));
+    }
+    return card;
+  }
   function renderOverview() {
     var root = document.getElementById("overview-root");
     if (!LIVE) { return; }
@@ -4663,10 +4805,12 @@ td.n, th.n { text-align: right; white-space: nowrap; }
     row.appendChild(ovRunTips());
     root.appendChild(row);
     if (p) { root.appendChild(ovTables(p)); }
+    var sess = ovSessions();
+    if (sess) { root.appendChild(sess); }
   }
   function setPeriod(p, keep) {
     if (PERIODS.indexOf(p) < 0) { return; }
-    if (p !== period) { allSessions = false; }
+    if (p !== period) { allSessions = false; sessAll = false; }
     period = p;
     PERIODS.forEach(function (n) {
       document.getElementById("ov-p-" + n).setAttribute("aria-pressed", n === p ? "true" : "false");

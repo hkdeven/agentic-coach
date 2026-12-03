@@ -10,14 +10,31 @@ Before any of that, two things from config.json:
 
 Order, first hit wins:
   a. the person's own rules (config.json key "projects": a list of
-     {"name": "...", "match": ["substring or glob", ...]}), tested against the
-     session's folder path and its title, without regard to case;
-  b. a folder inside a git checkout or worktree: the main repository's folder
+     {"name": "...", "match": ["substring or glob", ...], "content": ["word", ...]}),
+     walked in the order they are written. A rule wins on its "match" texts,
+     tested against the session's folder path and its titles without regard to
+     case, or on its "content" words, tested against what the session discussed
+     (filing.py counts them: typed prompts, Claude's replies, agent briefs and
+     tool-call paths, never injected text). So the order of the list is the
+     precedence: a rule higher up takes a session that a lower rule also fits.
+     A rule's content words count as discussed when the person typed one of
+     them, or Claude used them CONTENT_MIN times or more in its replies, agent
+     briefs and tool calls and CONTENT_PER_1000 times or more for every 1,000
+     lines of the transcript (a rule's own "content_min" overrides the first; a
+     few words in a long session are a to-do list or a person's job title, not
+     the topic). A passing mention
+     does not take a session from what it was mostly about: a rule whose words
+     come to under PASSING_SHARE of the most-mentioned rule's is skipped.
+  b. config.json key "catch_all_project", when set: every session that fits no
+     rule is filed under it, and c, d and e below are not used;
+  c. a folder inside a git checkout or worktree: the main repository's folder
      name (read from the .git entry while the folder still exists, otherwise
      taken from well-known worktree path shapes);
-  c. the folder's own name;
-  d. no folder: the name in config.json key "other_project" when it is set,
+  d. the folder's own name;
+  e. no folder: the name in config.json key "other_project" when it is set,
      else the session's title, else "No folder".
+`decide` returns the name with the reason in plain words, for the Sessions
+table; `resolve` returns the name alone.
 Nothing here runs git or changes anything.
 """
 import fnmatch
@@ -43,18 +60,95 @@ def _matches(pattern, text):
     return pattern in text
 
 
-def by_rule(rules, folder, title, titles=()):
-    """The first rule that matches the folder path, the title, or any other title
-    the session carried (a session can be retitled while it runs)."""
-    texts = [folder, title] + [t for t in titles or () if t and t != title]
-    for rule in rules or []:
-        if not isinstance(rule, dict) or not rule.get("name"):
-            continue
-        match = rule.get("match") or []
-        for pat in [match] if isinstance(match, str) else match:
-            if any(_matches(pat, t) for t in texts):
-                return str(rule["name"])
+CONTENT_MIN = 10        # mentions by Claude needed when the person never typed the word
+CONTENT_PER_1000 = 8    # and at least this many of them for every 1,000 lines of the transcript
+LINES_KEY = "#lines"    # in a content mapping: how many lines the transcript has
+PASSING_SHARE = 0.2     # under this share of the most-mentioned rule's words: a passing mention
+PINNED = "pinned"
+CATCH_ALL = "no match, catch-all"
+_SOURCE_ORDER = (0, 2, 3, 1)        # prompt, agent brief, tool call, reply: filing.SOURCES indexes
+_SOURCE_WORDS = ("in a prompt", "in a reply", "in an agent brief", "in a tool call")
+
+
+def _list(v):
+    return [v] if isinstance(v, str) else [x for x in (v or []) if isinstance(x, str)]
+
+
+def _match_reason(rule, folder, titles):
+    """Why a rule's match texts fit this session, or None."""
+    for pat in _list(rule.get("match")):
+        if _matches(pat, folder):
+            return 'folder path contains "%s"' % pat
+        if any(_matches(pat, t) for t in titles):
+            return 'title contains "%s"' % pat
     return None
+
+
+def content_evidence(rule, content):
+    """[prompt, reply, brief, path] mentions of a rule's content words, and the word to
+    name in the reason: (counts, word, source index). None when it has none."""
+    counts = [0, 0, 0, 0]
+    per = []
+    for term in _list(rule.get("content")):
+        got = (content or {}).get(" ".join(term.lower().split()))
+        if isinstance(got, (list, tuple)) and len(got) == 4 and sum(got):
+            per.append((term, got))
+            for i in range(4):
+                counts[i] += got[i]
+    if not per:
+        return None
+    for src in _SOURCE_ORDER:
+        if counts[src]:
+            term = max(per, key=lambda x: x[1][src])[0]
+            return counts, term, src
+    return None
+
+
+def _discussed(rule, ev, lines=0):
+    """True when the person typed one of the rule's words, or Claude used them often
+    enough: CONTENT_MIN times or more, and CONTENT_PER_1000 or more for every 1,000
+    lines of the transcript (lines: 0 when the length is not known, then not tested)."""
+    counts = ev[0]
+    if counts[0] >= 1:
+        return True
+    need = rule.get("content_min")
+    need = need if isinstance(need, int) and need > 0 else CONTENT_MIN
+    own = counts[1] + counts[2] + counts[3]
+    return own >= need and own * 1000.0 >= CONTENT_PER_1000 * (lines or 0)
+
+
+def by_rule_why(rules, folder, title, titles=(), content=None):
+    """(name, reason) of the first rule that fits, or None."""
+    texts = [title] + [t for t in titles or () if t and t != title]
+    rules = [r for r in rules or [] if isinstance(r, dict) and r.get("name")]
+    evidence = [content_evidence(r, content) if content else None for r in rules]
+    top = max([sum(ev[0]) for ev in evidence if ev] or [0])
+    lines = (content or {}).get(LINES_KEY)
+    lines = lines if isinstance(lines, int) else 0
+    passed = []                     # rules higher up that the session only mentioned in passing
+    for rule, ev in zip(rules, evidence):
+        why = _match_reason(rule, folder, texts)
+        if not why and ev and _discussed(rule, ev, lines):
+            n = sum(ev[0])
+            if n < PASSING_SHARE * top:
+                if str(rule["name"]) not in [p[0] for p in passed]:
+                    passed.append((str(rule["name"]), n))
+                continue
+            why = 'mentions "%s" %s, %d mention%s in all' % (
+                ev[1], _SOURCE_WORDS[ev[2]], n, "" if n == 1 else "s")
+        if why:
+            name = str(rule["name"])
+            note = ", ".join("%s %d" % p for p in passed if p[0] != name)
+            return name, why + ("; only in passing: %s" % note if note else "")
+    return None
+
+
+def by_rule(rules, folder, title, titles=(), content=None):
+    """The first rule that matches the folder path, the title, any other title
+    the session carried (a session can be retitled while it runs), or what the
+    session discussed."""
+    hit = by_rule_why(rules, folder, title, titles, content)
+    return hit[0] if hit else None
 
 
 MIN_ID = 8      # a session id prefix shorter than this is not accepted anywhere
@@ -188,19 +282,52 @@ def by_folder(folder):
     return name
 
 
-def resolve(folder, title=None, rules=None, no_folder=False, session_id=None,
-            session_projects=None, titles=(), other=None):
-    """The project name for one session."""
+def _clean(name):
+    # one line, no table bars: the name goes into report lines and a markdown table
+    return " ".join(str(name).replace("|", "/").split())[:60]
+
+
+def decide(folder, title=None, rules=None, no_folder=False, session_id=None,
+           session_projects=None, titles=(), other=None, content=None, catch_all=None):
+    """(project name, the reason in plain words) for one session.
+
+    content: {word: [prompt, reply, brief, path]} from filing.py, or None.
+    catch_all: the project for a session no rule fits (config.json "catch_all_project")."""
     folder = folder or ""
     if no_folder or "/scratch-workspaces/" in folder:
         folder = ""
-    name = session_override(session_projects, session_id) or by_rule(rules, folder, title, titles)
-    if not name and folder:
-        name = by_folder(os.path.expanduser(folder))
-    if not name and other:
-        name = other                  # no folder, no rule: one shared row for one-off chats
+    name = session_override(session_projects, session_id)
+    why = PINNED if name else None
     if not name:
-        name = (title or "")[:200]
-    # one line, no table bars: the name goes into report lines and a markdown table
-    name = " ".join(str(name).replace("|", "/").split())[:60]
-    return name or NO_FOLDER
+        hit = by_rule_why(rules, folder, title, titles, content)
+        if hit:
+            name, why = hit
+            if catch_all and _clean(name) == catch_all:
+                why = CATCH_ALL          # the catch-all written as a rule too: the same reason
+    if not name and catch_all:
+        name, why = catch_all, CATCH_ALL
+    if not name and folder:
+        name, why = by_folder(os.path.expanduser(folder)), "named after its folder"
+    if not name and other:
+        name, why = other, "no folder and no rule"   # one shared row for one-off chats
+    if not name:
+        name, why = (title or "")[:200], "no folder: named after its title"
+    name = _clean(name)
+    if not name:
+        return NO_FOLDER, "no folder and no title"
+    return name, why
+
+
+def resolve(folder, title=None, rules=None, no_folder=False, session_id=None,
+            session_projects=None, titles=(), other=None, content=None, catch_all=None):
+    """The project name for one session."""
+    return decide(folder, title, rules, no_folder, session_id, session_projects, titles, other,
+                  content, catch_all)[0]
+
+
+def rule_names(rules, session_projects=None, catch_all=None, other=None):
+    """Every name a session can be filed under by the settings (not by a folder's name)."""
+    out = set(_clean(r["name"]) for r in rules or [] if isinstance(r, dict) and r.get("name"))
+    out.update(_clean(v) for v in (session_projects or {}).values() if isinstance(v, str))
+    out.update(_clean(v) for v in (catch_all, other) if v)
+    return out

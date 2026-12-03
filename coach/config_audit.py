@@ -1059,7 +1059,7 @@ def scan_usage(since, until, projects_dir=None, subagents=True):
         acc.finish()
         if acc.first is None:
             continue
-        if scope.rules and scope.hidden(acc, pdir, naming.name(acc, pdir)):
+        if scope.rules and scope.hidden(acc, pdir, naming.name(acc, pdir, path)):
             continue                  # work config.json says is never to be shown
         cwd = acc.cwd or ""
         reqs = sum(acc.models.values())

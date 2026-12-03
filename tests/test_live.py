@@ -600,15 +600,19 @@ class Trends(Home):
 
 
 class Projects(Home):
-    def test_top_three_and_other(self):
+    def test_every_project_is_listed(self):
+        # no top-three fold: a period lists every project that had a session in it
         for i, name in enumerate(["alpha", "beta", "gamma", "delta", "epsilon"]):
             self.transcript("s%d" % i, [
                 user("go", at(TODAY, 9), cwd="/tmp/demo/" + name),
                 asst("msg_p%d" % i, at(TODAY, 9, 1), usage(0, 100000 * (5 - i), 0, 0),
                      cwd="/tmp/demo/" + name)], pdir="-tmp-demo-" + name)
-        rows = self.feed()["periods"]["today"]["projects"]
-        self.assertEqual([r["name"] for r in rows], ["alpha", "beta", "gamma", "Other"])
-        self.assertEqual(rows[3]["sessions"], 2)
+        periods = self.feed()["periods"]
+        for key in ("today", "week", "month", "all"):
+            self.assertEqual([r["name"] for r in periods[key]["projects"]],
+                             ["alpha", "beta", "gamma", "delta", "epsilon"], key)
+        rows = periods["today"]["projects"]
+        self.assertEqual([r["sessions"] for r in rows], [1] * 5)
         self.assertAlmostEqual(sum(r["share"] for r in rows), 1.0, places=3)
         self.assertEqual(rows[0]["share"], round(5 / 15.0, 4))
         self.assertEqual(sorted(rows[0]), ["name", "sessions", "share", "usd"])

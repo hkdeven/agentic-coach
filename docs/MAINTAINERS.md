@@ -8,7 +8,8 @@ coach/build_site.py    builds the coach page from the reports and digests; --car
 coach/config.py        show or change config.json
 coach/prices.json      API list prices per model, with source and date
 coach/pricing.py       prices token counts; unknown models are unpriced, never guessed
-coach/projects.py      works out a session's project name; the exclude and pin matching
+coach/projects.py      works out a session's project name and the reason; the exclude and pin matching
+coach/filing.py        what a session discussed, for rules with content words; state/session-projects.json
 coach/scope.py         every "leave this out" rule in one place (exclude, account, dates)
 coach/accounts.py      which account a session ran under (short forms only); the SessionStart hook
 coach/ledger.py        the all-time ledger: backfill, show, and the totals for any period

@@ -18,6 +18,8 @@
   python3 coach/config.py remove exclude_dates <day or range>
   python3 coach/config.py set other_project <name>             one row for chats with no folder
   python3 coach/config.py unset other_project
+  python3 coach/config.py set catch_all_project <name>         one project for every session no rule fits
+  python3 coach/config.py unset catch_all_project
   python3 coach/config.py set display_name <text>              the name in the page title and header
   python3 coach/config.py unset display_name                   back to "Agentic Coach"
 
@@ -50,6 +52,7 @@ USAGE = ("use: show | set page_url <https://claude.ai/... link> | unset page_url
          "unset only_account | set unknown_account include|exclude | "
          "add exclude_dates <day or range> | remove exclude_dates <day or range> | "
          "set other_project <name> | unset other_project | "
+         "set catch_all_project <name> | unset catch_all_project | "
          "set display_name <text> | unset display_name")
 ID_RE = re.compile(r"^[0-9A-Za-z-]{8,64}$")
 
@@ -200,6 +203,13 @@ def change(words):
         raw["other_project"] = name
     elif words == ["unset", "other_project"]:
         raw.pop("other_project", None)
+    elif len(words) >= 3 and words[:2] == ["set", "catch_all_project"]:
+        name = " ".join(" ".join(words[2:]).replace("|", "/").split())[:60]
+        if not name:
+            return USAGE
+        raw["catch_all_project"] = name
+    elif words == ["unset", "catch_all_project"]:
+        raw.pop("catch_all_project", None)
     elif len(words) >= 3 and words[:2] == ["set", "display_name"]:
         name = C.clean_display_name(" ".join(words[2:]))
         if not name:

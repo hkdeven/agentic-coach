@@ -174,7 +174,9 @@ def load_config():
     page_url: the person's own private page link, set only when they chose to
     publish the page. notify: send one push notification per run, default off.
     projects: the person's own project rules, a list of
-    {"name": "...", "match": ["substring or glob", ...]}; see projects.py.
+    {"name": "...", "match": ["substring or glob", ...], "content": ["word", ...]},
+    in order of precedence; see projects.py. catch_all_project: the project
+    for every session that fits no rule, or None.
     session_projects: {session id or a prefix of 8 or more characters: project
     name}; wins over every project rule.
     exclude: rules for work that is never shown anywhere, a list of
@@ -194,7 +196,8 @@ def load_config():
     cfg = {"page_url": None, "notify": False, "projects": [], "session_projects": {},
            "exclude": [], "evidence_on_page": True, "evidence_on_page_set": False,
            "only_account": None, "unknown_account": "include", "exclude_dates": [],
-           "other_project": None, "display_name": DEFAULT_DISPLAY_NAME, "damaged": False}
+           "other_project": None, "catch_all_project": None,
+           "display_name": DEFAULT_DISPLAY_NAME, "damaged": False}
     try:
         with open(config_file()) as fh:
             raw = json.load(fh)
@@ -212,11 +215,16 @@ def load_config():
         cfg["page_url"] = raw["page_url"]
     cfg["notify"] = raw.get("notify") is True
     for rule in raw.get("projects") if isinstance(raw.get("projects"), list) else []:
-        if (isinstance(rule, dict) and isinstance(rule.get("name"), str) and rule["name"].strip()
-                and isinstance(rule.get("match"), list)):
-            match = [m for m in rule["match"] if isinstance(m, str) and m.strip()]
-            if match:
-                cfg["projects"].append({"name": rule["name"].strip()[:80], "match": match})
+        if isinstance(rule, dict) and isinstance(rule.get("name"), str) and rule["name"].strip():
+            match, content = [[m for m in (rule.get(k) if isinstance(rule.get(k), list) else [])
+                               if isinstance(m, str) and m.strip()] for k in ("match", "content")]
+            if match or content:
+                clean = {"name": rule["name"].strip()[:80], "match": match}
+                if content:
+                    clean["content"] = content
+                    if isinstance(rule.get("content_min"), int) and rule["content_min"] > 0:
+                        clean["content_min"] = rule["content_min"]
+                cfg["projects"].append(clean)
     pins = raw.get("session_projects")
     for key, name in (pins.items() if isinstance(pins, dict) else []):
         if (isinstance(key, str) and len(key.strip()) >= 8 and isinstance(name, str)
@@ -255,6 +263,9 @@ def load_config():
     other = raw.get("other_project")
     if isinstance(other, str) and other.strip():
         cfg["other_project"] = " ".join(other.replace("|", "/").split())[:60]
+    catch = raw.get("catch_all_project")
+    if isinstance(catch, str) and catch.strip():
+        cfg["catch_all_project"] = " ".join(catch.replace("|", "/").split())[:60]
     name = clean_display_name(raw.get("display_name"))
     if name:
         cfg["display_name"] = name

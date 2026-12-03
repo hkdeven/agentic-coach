@@ -389,7 +389,8 @@ class ConfigTest(unittest.TestCase):
         out = {"page_url": None, "notify": False, "projects": [], "session_projects": {},
                "exclude": [], "evidence_on_page": True, "evidence_on_page_set": False,
                "only_account": None, "unknown_account": "include", "exclude_dates": [],
-               "other_project": None, "display_name": "Agentic Coach", "damaged": False}
+               "other_project": None, "catch_all_project": None,
+               "display_name": "Agentic Coach", "damaged": False}
         out.update(kw)
         return out
 
