@@ -633,11 +633,14 @@ _CHECKED_RE = re.compile(r"^\s*(?:[-*]\s+)?Checked:\s*(.*)$")
 _ESTIMATES_RE = re.compile(r"^\s*(?:[-*]\s+)?Estimates:\s*(.*)$")
 
 
-def take_checked(lines):
+_NEW_PROJECTS_RE = re.compile(r"^\s*(?:[-*]\s+)?New projects:\s*(.*)$")
+
+
+def take_checked(lines, label_re=_CHECKED_RE):
     """(the other lines, the text of the `Checked:` line or "")."""
     rest, checked = [], ""
     for line in lines:
-        m = _CHECKED_RE.match(line.replace("**", ""))
+        m = label_re.match(line.replace("**", ""))
         if m:
             checked = m.group(1).strip()
         else:
@@ -747,6 +750,7 @@ def parse_daily(text, hide=NO_HIDE):
     lines, t_head, t_bul = take_labeled(lines, _TOTALS_RE)
     lines, e_head, e_bul = take_labeled(lines, _ESTIMATES_RE)
     lines, checked = take_checked(lines)
+    lines, new_projects = take_checked(lines, _NEW_PROJECTS_RE)
     items, note = parse_items(lines)
     t_list = [cut(x, 300) for x in totals_list(t_head, t_bul)][:8]
     e_list = [cut(x, 300) for x in estimates_list(e_head, e_bul)][:8]
@@ -769,7 +773,8 @@ def parse_daily(text, hide=NO_HIDE):
             "totals_list": t_list,
             "estimates": "" if hide.text(estimates) else estimates,
             "estimates_list": e_list,
-            "checked": "" if hide.text(checked) else checked}
+            "checked": "" if hide.text(checked) else checked,
+            "new_projects": "" if hide.text(new_projects) else new_projects}
 
 
 _SECTION_RE = re.compile(r"^##\s+(.*)$")
@@ -2637,8 +2642,12 @@ def session_view(rows, today, hide=NO_HIDE, titles=None):
             if L.is_day(day) and usd is not None and not hide.scope.date_hidden(day):
                 days.append([day, round(max(0, usd), 4)])
         if days:
-            out.append({"id": sid[:8], "title": cut(title, 70), "project": project,
-                        "reason": _txt(r.get("reason"), 200) or "", "days": days})
+            row = {"id": sid[:8], "title": cut(title, 70), "project": project,
+                   "reason": _txt(r.get("reason"), 200) or "", "days": days}
+            parts = PR.shares(None, r.get("split"))
+            if len(parts) > 1:                     # a split pin: the page divides its cost
+                row["split"] = [[_txt(n, 60) or "?", round(s, 6)] for n, s in parts]
+            out.append(row)
     if not out:
         return None
     return {"rows": out,
@@ -3926,6 +3935,7 @@ th[aria-sort="ascending"] .sortbtn, th[aria-sort="descending"] .sortbtn { color:
       root.appendChild(itemList(d, d.items, false));
     }
     if (d.checked) { root.appendChild(h("p", { class: "checked", text: "Checked: " + d.checked })); }
+    if (d.new_projects) { root.appendChild(h("p", { class: "checked", text: "New projects: " + d.new_projects })); }
     if (d.other && d.other.length) {
       root.appendChild(h("details", { class: "fold" },
         h("summary", { text: "Other detector findings (" + d.other.length + ")" }), findingList(d.other, true)));
@@ -4705,7 +4715,7 @@ th[aria-sort="ascending"] .sortbtn, th[aria-sort="descending"] .sortbtn { color:
     session: "The session's title, or its id when it has no title.",
     day: "The last day in this period that the session ran.",
     project: "The project the session is filed under.",
-    reason: "Why it is filed there: pinned in the settings, a word in its folder path or title, a word the session discussed, or no rule fitting (the catch-all project).",
+    reason: "Why it is filed there: pinned in the settings (or split over several projects by a pin), a word in its folder path or title, a word the session discussed, or no rule fitting (the catch-all project).",
     cost: "What the session cost in this period. " + "Cost is API-equivalent at list prices, not a bill."
   };
   var SESS_COLS = [["title", "Session", STIPS.session], ["day", "Date", STIPS.day], ["project", "Project", STIPS.project],
@@ -4717,7 +4727,7 @@ th[aria-sort="ascending"] .sortbtn, th[aria-sort="descending"] .sortbtn { color:
     (S.rows || []).forEach(function (r) {
       var usd = 0, last = "";
       (r.days || []).forEach(function (d) { if (d[0] >= from) { usd += d[1]; if (d[0] > last) { last = d[0]; } } });
-      if (last) { out.push({ id: r.id, title: r.title || "Session " + r.id, project: r.project, reason: r.reason || "", usd: usd, day: last }); }
+      if (last) { out.push({ id: r.id, title: r.title || "Session " + r.id, project: r.project, reason: r.reason || "", usd: usd, day: last, split: r.split || null }); }
     });
     return out;
   }
@@ -4731,7 +4741,8 @@ th[aria-sort="ascending"] .sortbtn, th[aria-sort="descending"] .sortbtn { color:
     var all = sessionRows(), card = ovCard("ov-sessions", "Sessions", null, STIPS.title), count = {}, names;
     card.id = "ov-sessions";
     if (!all.length) { card.appendChild(h("p", { class: "muted", text: "No sessions in this period" })); return card; }
-    all.forEach(function (r) { count[r.project] = (count[r.project] || 0) + 1; });
+    // a session a pin splits counts under each of its projects, not under its "DMS 33%, A360 67%" label
+    all.forEach(function (r) { (r.split || [[r.project]]).forEach(function (p) { count[p[0]] = (count[p[0]] || 0) + 1; }); });
     if (sessProject && !count[sessProject]) { sessProject = ""; }
     names = Object.keys(count).sort(function (a, b) { return count[b] - count[a] || (a < b ? -1 : 1); });
     var sel = h("select", { id: "os-project", class: "btn", "aria-label": "Show the sessions of one project" });
@@ -4743,7 +4754,14 @@ th[aria-sort="ascending"] .sortbtn, th[aria-sort="descending"] .sortbtn { color:
     });
     sel.addEventListener("change", function () { sessProject = sel.value; sessAll = false; redrawSessions("os-project"); });
     card.firstChild.appendChild(sel);
-    var rows = all.filter(function (r) { return !sessProject || r.project === sessProject; }), max = 0;
+    var rows = [], max = 0;
+    all.forEach(function (r) {
+      if (!sessProject) { rows.push(r); return; }
+      if (!r.split) { if (r.project === sessProject) { rows.push(r); } return; }
+      r.split.forEach(function (p) {     // one project picked: a split session shows its share of the cost
+        if (p[0] === sessProject) { rows.push({ id: r.id, title: r.title, project: r.project, reason: r.reason, day: r.day, usd: r.usd * p[1] }); }
+      });
+    });
     rows.sort(function (a, b) {
       var x = a[sessSort], y = b[sessSort], c;
       if (sessSort === "usd") { c = x - y; } else { x = String(x).toLowerCase(); y = String(y).toLowerCase(); c = x < y ? -1 : x > y ? 1 : 0; }

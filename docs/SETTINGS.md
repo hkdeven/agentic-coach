@@ -96,18 +96,37 @@ A session started in one project's folder is often about another. Give a rule a 
 - A word matches whole and without regard to case: `dms` matches "the DMS" and "IQ-Allied-DMS", not "roadmaps".
 - One typed mention is enough. When you never typed the word, Claude must have used it 10 times or more, and 8 times or more for every 1,000 lines of the transcript, so a to-do list in a long session does not move it. `"content_min": 20` on a rule changes the first figure for that rule.
 - A passing mention does not take a session from what it was mostly about: a rule whose words come to under a fifth of the most-mentioned rule's is skipped, and the reason says so ("only in passing: Billing service 2").
-- `catch_all_project`: the project for every session that fits no rule. With it set, no session is named after its folder or its title any more.
+- `catch_all_project`: the project for every session that fits no rule. With it set, no session is named after its title any more, and only a new repository gives a session a project of its own (below).
+
+### New projects are found, not hidden in the catch-all
+
+New work starts all the time, so the coach does not put everything that fits no rule into the catch-all:
+
+- **A session in another repository gets its own project.** When a session fits no rule and ran inside a git checkout whose repository is not the catch-all's own, it is filed under a new project named after that repository, in Title Case words: `~/Code/Personal/agentic-coach` becomes "Agentic Coach". A worktree counts as its repository (`<repo>/.claude/worktrees/x`, `<repo>/.worktrees/x` and `<repo>-wt/x` too, even once the worktree is gone). The catch-all's own repository is the one whose name, tidied, is the catch-all's name (a repository `a360` for a catch-all "A360"), or one its own rule matches. A folder that is no checkout (the home folder, a scratch folder) still goes to the catch-all. The reason on the Sessions table reads "no rule fits, new project named after its repository".
+- **Sessions in the catch-all's own folder are grouped by topic during the daily recap.** Claude reads the titles and first prompts of the day's sessions that sit in the catch-all only because no rule fits them, groups those that share a topic, and adds a project rule for each group, with `match` texts taken from their titles. The rule goes into `projects` right above the catch-all's own rule (last, when the catch-all has no rule), so later sessions on that topic land there too and the rules above it keep their precedence. A session that really is catch-all work stays in the catch-all. At most three new projects in one recap. `config.json` is copied to `~/.claude/coach/backups/config-<time>.json` before every such change.
+- **Each recap lists the projects it created** on a last line, `New projects: Agentic Coach, Shop Admin.`, and the coach page shows it under the day's tips. Rename one by changing its `name` in `config.json` (a project named after a repository: add a rule with your name and the repository's folder as its `match` text). Merge two by moving one rule's `match` texts into the other and deleting the first rule. The coach remembers which projects it created in `~/.claude/coach/state/new-projects.json`.
+
+The commands behind it, should you want them yourself:
+
+```
+python3 <plugin>/coach/newprojects.py list --digest ~/.claude/coach/reports/digests/daily-2026-12-03.json
+python3 <plugin>/coach/newprojects.py add --name "Shop Admin" --match "shop admin" --match "admin panel"
+python3 <plugin>/coach/newprojects.py new --recap 2026-12-03
+```
+
+`add` refuses a match text under 3 characters, one with a wildcard, the catch-all's own name, and a text that is part of your home folder's path or (with `--digest`) of a folder the catch-all's sessions ran in, since such a text would take every session there. When a rule of that name exists (case and spaces aside) it adds the texts to that rule instead of writing a second one.
 
 The coach page lists every session with its project and the reason in plain words (Overview, Sessions), and the same rows are kept in `~/.claude/coach/state/session-projects.json`. A session filed wrongly is fixed with a pin (`session_projects`, below). After a change to the rules every session is filed again: the Overview at once, the Cost view and the weekly cost table at the next recap, or now with `python3 <plugin>/coach/ledger.py backfill --rebuild`. Sessions whose transcripts are gone cannot be read again: they keep their project, or go to the catch-all when their old name is no longer one the rules can give.
 
 Two more keys, both optional:
 
 - `session_projects`: pin one session to a project by its id. It wins over every rule. The key is the full session id or its first 8 or more characters.
+  - Split pin: a session that served two or more projects takes a map of project name to weight instead of one name, for example `{"DMS": 1, "A360": 2}`. Every amount of that session (cost, tokens, time, per-day values) is divided by those weights wherever amounts are added up by project: the Overview, the Cost view, the weekly cost table, the ledger, the live feed and comparisons. Here DMS gets one third and A360 two thirds, and the parts always add up to the session's whole amount. The session still shows once in session lists, as "DMS 33%, A360 67%", with the reason "split by a pin"; picking one project in the Sessions table shows its share of the cost. Weights must be positive numbers; a pin with a weight that is not, or with no project, is ignored, the same as a pin whose name is empty. A map with one project is a plain pin.
 - `other_project`: one shared name for sessions that have no folder and match no rule, so one-off chats collapse into one row instead of one row per title.
 
 ```json
 {
- "session_projects": {"1a2b3c4d": "Shop website"},
+ "session_projects": {"1a2b3c4d": "Shop website", "b097bcb2": {"DMS": 1, "A360": 2}},
  "other_project": "One-off chats"
 }
 ```
@@ -225,9 +244,9 @@ Every key `config.json` can hold, all optional:
 | `notify` | `true` sends one push notification per recap |
 | `evidence_on_page` | `true` or `false`: session excerpts on the page (default: on for a local page, off for a published one) |
 | `projects` | your own project rules |
-| `session_projects` | pin a session to a project by id |
+| `session_projects` | pin a session to a project by id, or split it over projects by weight (`{"DMS": 1, "A360": 2}`) |
 | `other_project` | one shared name for chats with no folder and no matching rule |
-| `catch_all_project` | the project for every session that fits no rule |
+| `catch_all_project` | the project for every session that fits no rule (a session in another repository gets a project named after it; see "New projects are found") |
 | `exclude` | work that is never shown |
 | `only_account` | show one Claude account only (short form) |
 | `unknown_account` | `include` or `exclude` sessions with no account record |

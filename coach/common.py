@@ -52,6 +52,22 @@ def valid_page_url(url):
             and bool(re.fullmatch(r"https://claude\.ai/[A-Za-z0-9/_.-]+", url)))
 
 
+def _clean_split(raw):
+    """A split pin {project name: weight} cleaned: names trimmed (80 characters, one
+    entry per name, weights of a repeated name added), weights positive finite numbers.
+    One project left: its name, as a plain pin. Any part unusable: None (dropped)."""
+    out = {}
+    for name, w in raw.items():
+        if not (isinstance(name, str) and name.strip() and isinstance(w, (int, float))
+                and not isinstance(w, bool) and 0 < w < float("inf")):
+            return None
+        key = name.strip()[:80]
+        out[key] = out.get(key, 0) + w
+    if not out:
+        return None
+    return list(out)[0] if len(out) == 1 else out
+
+
 def _clean_exclude(raw):
     """The "exclude" key as (rules, usable). rules is a list of
     {"match": [...], "sessions": [...]}. usable is False when any part of the
@@ -178,7 +194,8 @@ def load_config():
     in order of precedence; see projects.py. catch_all_project: the project
     for every session that fits no rule, or None.
     session_projects: {session id or a prefix of 8 or more characters: project
-    name}; wins over every project rule.
+    name, or {project name: positive weight} to split the session}; wins over
+    every project rule.
     exclude: rules for work that is never shown anywhere, a list of
     {"match": ["substring or glob", ...]} and or {"sessions": ["id", ...]}.
     only_account: the short form (6 or more hex characters) of the one Claude
@@ -229,9 +246,14 @@ def load_config():
                 cfg["projects"].append(clean)
     pins = raw.get("session_projects")
     for key, name in (pins.items() if isinstance(pins, dict) else []):
-        if (isinstance(key, str) and len(key.strip()) >= 8 and isinstance(name, str)
-                and name.strip()):
+        if not (isinstance(key, str) and len(key.strip()) >= 8):
+            continue
+        if isinstance(name, str) and name.strip():
             cfg["session_projects"][key.strip().lower()] = name.strip()[:80]
+        elif isinstance(name, dict):
+            split = _clean_split(name)
+            if split:
+                cfg["session_projects"][key.strip().lower()] = split
     # A "leave this out" key that is there but cannot be used marks the file as
     # damaged: guessing would show what the person asked to hide.
     if "exclude" in raw:

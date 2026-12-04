@@ -229,6 +229,7 @@ def scan(projects_dir=None, first=None, last=None, rules=None, session_projects=
         project, why = naming.why(probe, pdir, path)
         if scope.hidden(probe, pdir, project):
             continue
+        split = naming.split(sid)
         for day in set(accs) | set(subs):
             main = accs[day].by_model if day in accs else {}
             sub = subs[day].by_model if day in subs else {}
@@ -237,8 +238,10 @@ def scan(projects_dir=None, first=None, last=None, rules=None, session_projects=
             models = {}
             for model in set(main) | set(sub):
                 models[model] = [P.counts(main.get(model)), P.counts(sub.get(model))]
-            days.setdefault(day, {"sessions": {}})["sessions"][sid] = {
+            row = days.setdefault(day, {"sessions": {}})["sessions"][sid] = {
                 "project": project, "why": why, "scheduled": bool(scheduled), "models": models}
+            if split:
+                row["split"] = split
     naming.save()
     if info is not None:
         info["names"] = PR.rule_names(naming.rules, naming.pins, naming.catch_all, naming.other)
@@ -276,25 +279,31 @@ def refile(led, scanned, names=(), catch_all=None, only_scanned=False):
     now = {}
     for entry in scanned.values():
         for sid, sess in entry["sessions"].items():
-            now[sid] = (sess["project"], sess.get("why"))
+            now[sid] = (sess["project"], sess.get("why"), sess.get("split"))
     moved = 0
     days = set()
     for day, entry in led["days"].items():
         for sid, sess in entry["sessions"].items():
             if sid in now:
-                project, why = now[sid]
+                project, why, split = now[sid]
             elif only_scanned:
                 continue
-            elif catch_all and sess["project"] not in names:
-                project, why = catch_all, PR.CATCH_ALL + " (transcript gone)"
+            elif (catch_all and sess["project"] not in names
+                  and sess.get("why") != PR.NEW_BY_FOLDER):     # a repository's project stays
+                project, why, split = catch_all, PR.CATCH_ALL + " (transcript gone)", None
             else:
                 project, why = sess["project"], sess.get("why") or "filed before its transcript was removed"
-            if project != sess["project"]:
+                split = sess.get("split")
+            if project != sess["project"] or split != sess.get("split"):
                 moved += 1
                 days.add(day)
             sess["project"] = project
             if why:
                 sess["why"] = why
+            if split:
+                sess["split"] = split
+            else:
+                sess.pop("split", None)
     return moved, days
 
 
@@ -339,6 +348,10 @@ def _clean(raw):
                                  "models": models}
                 if isinstance(x.get("why"), str) and x["why"]:
                     sessions[sid]["why"] = x["why"][:200]
+                split = x.get("split")
+                if isinstance(split, list) and len(split) > 1 and \
+                        PR.shares(None, split)[0][0] is not None:
+                    sessions[sid]["split"] = [[str(n), float(s)] for n, s in split]
         if sessions:
             day_entry = {"sessions": sessions, "closed": entry.get("closed") is True}
             day_entry["total"] = day_tokens(day_entry)
@@ -643,14 +656,20 @@ def totals(led, first, last, prices=None):
             continue
         days_with_data += 1
         for sess in entry["sessions"].values():
-            g = projects.setdefault(sess["project"],
-                                    {"main": {}, "sub": {}, "sessions": 0, "scheduled": 0})
-            g["sessions"] += 1
-            if sess["scheduled"]:
-                g["scheduled"] += 1
+            parts = PR.shares(sess["project"], sess.get("split"))   # a split pin divides it
+            weights = [s for _n, s in parts]
+            groups = []
+            for name, _s in parts:
+                g = projects.setdefault(name, {"main": {}, "sub": {}, "sessions": 0, "scheduled": 0})
+                g["sessions"] += 1
+                if sess["scheduled"]:
+                    g["scheduled"] += 1
+                groups.append(g)
             for model, (main, sub) in sess["models"].items():
-                P.add(g["main"].setdefault(model, [0] * P.N), main)
-                P.add(g["sub"].setdefault(model, [0] * P.N), sub)
+                for g, m, s in zip(groups, PR.divide_counts(P.counts(main), weights),
+                                   PR.divide_counts(P.counts(sub), weights)):
+                    P.add(g["main"].setdefault(model, [0] * P.N), m)
+                    P.add(g["sub"].setdefault(model, [0] * P.N), s)
                 P.add(main_all.setdefault(model, [0] * P.N), main)
                 P.add(sub_all.setdefault(model, [0] * P.N), sub)
                 P.add(models.setdefault(model, [0] * P.N), main)
