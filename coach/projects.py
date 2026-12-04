@@ -179,10 +179,15 @@ def _pin_parts(value):
         return None
     parts = []
     for name, w in value.items():
-        if not (isinstance(name, str) and name.strip() and isinstance(w, (int, float))
+        if not (isinstance(name, str) and _clean(name) and isinstance(w, (int, float))
                 and not isinstance(w, bool) and w > 0 and w < float("inf")):
             return None
-        parts.append((name.strip(), float(w)))
+        name = _clean(name)
+        same = [i for i, p in enumerate(parts) if p[0] == name]
+        if same:                    # two names that are one once trimmed: one project
+            parts[same[0]] = (name, parts[same[0]][1] + float(w))
+        else:
+            parts.append((name, float(w)))
     whole = sum(w for _n, w in parts)
     return [(n, w / whole) for n, w in parts] if parts else None
 
@@ -210,10 +215,19 @@ def percents(shares):
     return out
 
 
+LABEL_MAX = 60     # what _clean keeps of a name
+
+
 def split_label(parts):
-    """The name a split session is listed under: "DMS 33%, A360 67%"."""
-    return ", ".join("%s %d%%" % (_clean(n), p)
-                     for (n, _s), p in zip(parts, percents([s for _n, s in parts])))
+    """The name a split session is listed under: "DMS 33%, A360 67%". Long project
+    names are shortened so every percent fits in LABEL_MAX characters."""
+    pcts = percents([s for _n, s in parts])
+    room = LABEL_MAX - sum(len(" %d%%" % p) for p in pcts) - 2 * (len(parts) - 1)
+    each = max(4, room // max(1, len(parts)))
+    names = [_clean(n) for n, _s in parts]
+    if sum(len(n) for n in names) > room:
+        names = [n if len(n) <= each else n[:each].rstrip() for n in names]
+    return ", ".join("%s %d%%" % (n, p) for n, p in zip(names, pcts))
 
 
 def pin_split(session_projects, session_id):

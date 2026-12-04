@@ -71,6 +71,23 @@ class Shares(unittest.TestCase):
         pieces = PR.split_models({MODEL: [10, 1001, 7, 0, 3]}, [1 / 3.0, 2 / 3.0])
         self.assertEqual([a + b for a, b in zip(pieces[0][MODEL], pieces[1][MODEL])], [10, 1001, 7, 0, 3])
 
+    def test_long_names_keep_every_percent_in_the_label(self):
+        pins = {"b097bcb2": {"Allied Steel Buildings DMS": 1, "Allied Steel Buildings A360": 2}}
+        name, why = PR.decide("", "t", [], session_id=SID, session_projects=pins)
+        self.assertEqual(why, PR.SPLIT)
+        self.assertLessEqual(len(name), 60)
+        self.assertTrue(name.endswith(" 67%"), name)
+        self.assertIn(" 33%, ", name)
+        self.assertIn(name, PR.rule_names([], pins))
+        pins = {"b097bcb2": {"A" * 70: 1, "B": 1}}
+        name = PR.decide("", "t", [], session_id=SID, session_projects=pins)[0]
+        self.assertTrue(name.endswith(", B 50%"), name)
+
+    def test_names_that_are_one_once_trimmed_are_one_project(self):
+        pins = {"b097bcb2": {"X" * 61 + "a": 1, "X" * 61 + "b": 1, "Y": 2}}
+        self.assertEqual([(n, round(s, 3)) for n, s in PR.pin_split(pins, SID)],
+                         [("X" * 60, 0.5), ("Y", 0.5)])
+
     def test_the_settings_can_give_the_label_and_each_project(self):
         names = PR.rule_names([], PIN)
         self.assertTrue({"DMS", "A360", "DMS 33%, A360 67%"} <= names)
@@ -224,7 +241,8 @@ class Compare(unittest.TestCase):
              "active_min": 10, "tokens": {"in": 0, "out": 100}}]}
         m = CMP.period_metrics(digest)
         self.assertEqual(sorted(m["projects"]), ["A360", "DMS"])
-        self.assertAlmostEqual(m["projects"]["DMS"]["turns"], 2)
+        self.assertEqual(m["projects"]["DMS"]["turns"], 2)
+        self.assertIsInstance(m["projects"]["DMS"]["turns"], int)
         self.assertAlmostEqual(m["projects"]["A360"]["turns"], 8)
         self.assertAlmostEqual(m["projects"]["DMS"]["active_min"], 10)
         self.assertAlmostEqual(m["projects"]["DMS"]["tokens_total"] + m["projects"]["A360"]["tokens_total"],

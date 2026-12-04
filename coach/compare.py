@@ -378,15 +378,19 @@ def period_metrics(digest, include_scheduled=False, context_threshold=None):
         c["idle_resumes"] += _num((s.get("idle_gaps") or {}).get("count"))
         c["permission_denials"] += sum(_num(v) for k, v in denials.items() if k != "top")
         name = str(s.get("project_name") or s.get("project") or "?")
-        for name, share in PR.shares(name, s.get("project_split")):   # a split pin divides it
-            share = 1 if share == 1 else share                          # whole counts stay whole
-            p =projects.setdefault(name, dict((k, 0) for k in PROJECT_KEYS))
+        parts = PR.shares(name, s.get("project_split"))     # a split pin divides it
+        weights = [w for _n, w in parts]
+        amounts = {"turns": _num(s.get("turns")), "active_min": _num(s.get("active_min")),
+                   "tokens_total": total, "tool_errors": _num(errors.get("total")),
+                   "corrections": _num(s.get("corrections"))}
+        # whole counts divide into whole counts that add up exactly; anything else by share
+        pieces = dict((k, PR.divide(v, weights) if isinstance(v, int) and v >= 0 else [v * w for w in weights])
+                      for k, v in amounts.items())
+        for i, (name, _w) in enumerate(parts):
+            p = projects.setdefault(name, dict((k, 0) for k in PROJECT_KEYS))
             p["sessions"] += 1
-            p["turns"] += _num(s.get("turns")) * share
-            p["active_min"] += _num(s.get("active_min")) * share
-            p["tokens_total"] += total * share
-            p["tool_errors"] += _num(errors.get("total")) * share
-            p["corrections"] += _num(s.get("corrections")) * share
+            for k in amounts:
+                p[k] += pieces[k][i]
     partial = 0
     for s in minor:        # only in a stored digest that was shrunk to fit a size limit
         if not include_scheduled and s.get("kind") == "scheduled":

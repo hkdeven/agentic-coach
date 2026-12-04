@@ -1,5 +1,11 @@
 # agentic-coach handoff
 
+## 2026-12-04: split pins (branch feat/split-pins, pushed, no PR; release branch bumps the version)
+
+- `session_projects` pins take `{"DMS": 1, "A360": 2}`: amounts divided by weight in ledger totals, live projects, digest project totals, compare, Sessions table filter; listed once as "DMS 33%, A360 67%", reason "split by a pin". Docs: docs/SETTINGS.md. Tests: tests/test_split_pins.py.
+- followthrough.py not changed: its project keys use the folder label, not the filed project.
+- Verification (Dec 4): `python3 -m unittest discover tests` exit 0, 799 tests. Review: 1 subagent, 1 round, fixed 3 (label cut at 60 chars, trimmed duplicate names counted twice, compare counts fractional). Not verified: Sessions table JS filter in a browser.
+
 ## 2026-12-03: 1.7.0, sessions filed by what they discussed, and a Sessions audit table
 
 Asked by Deven: file sessions under the right project and let him audit the filing. Branch `feat/coach-project-filing` (worktree `~/Code/Personal/.worktrees/coach-project-filing`), pushed, no PR. Not live: the installed plugin is still 1.6.0 until this merges and the plugin updates.
