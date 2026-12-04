@@ -6,7 +6,10 @@ Before any of that, two things from config.json:
     matches is dropped from every digest, total, ledger row and page (see
     `excluded`). Exclusion wins over everything below.
   - "session_projects": a map of session id (the full id, or its first 8 or
-    more characters) to a project name. It wins over every rule below.
+    more characters) to a project name. It wins over every rule below. A pin
+    can split a session instead: {"DMS": 1, "A360": 2} lists it once, as
+    "DMS 33%, A360 67%", and every amount of it is divided by those weights
+    wherever amounts are added up by project (`pin_split`, `shares`).
 
 Order, first hit wins:
   a. the person's own rules (config.json key "projects": a list of
@@ -67,6 +70,7 @@ CONTENT_PER_1000 = 8    # and at least this many of them for every 1,000 lines o
 LINES_KEY = "#lines"    # in a content mapping: how many lines the transcript has
 PASSING_SHARE = 0.2     # under this share of the most-mentioned rule's words: a passing mention
 PINNED = "pinned"
+SPLIT = "split by a pin"
 CATCH_ALL = "no match, catch-all"
 BY_FOLDER = "named after its folder"
 _SOURCE_ORDER = (0, 2, 3, 1)        # prompt, agent brief, tool call, reply: filing.SOURCES indexes
@@ -165,22 +169,129 @@ def by_rule(rules, folder, title, titles=(), content=None):
 MIN_ID = 8      # a session id prefix shorter than this is not accepted anywhere
 
 
-def session_override(session_projects, session_id):
-    """The project a session was pinned to by id in config.json, or None.
+def _pin_parts(value):
+    """A pin's value as [(project, share)], shares adding up to 1, or None when it is
+    not usable. A string is one project; a {project: weight} map splits the session
+    by its positive weights."""
+    if isinstance(value, str):
+        return [(value.strip(), 1.0)] if value.strip() else None
+    if not isinstance(value, dict):
+        return None
+    parts = []
+    for name, w in value.items():
+        if not (isinstance(name, str) and _clean(name) and isinstance(w, (int, float))
+                and not isinstance(w, bool) and w > 0 and w < float("inf")):
+            return None
+        name = _clean(name)
+        same = [i for i, p in enumerate(parts) if p[0] == name]
+        if same:                    # two names that are one once trimmed: one project
+            parts[same[0]] = (name, parts[same[0]][1] + float(w))
+        else:
+            parts.append((name, float(w)))
+    whole = sum(w for _n, w in parts)
+    return [(n, w / whole) for n, w in parts] if parts else None
 
-    Keys are full session ids or prefixes of at least 8 characters; the longest
-    matching key wins.
-    """
+
+def _pin(session_projects, session_id):
+    """The value of the longest pin key the session id starts with, or None."""
     sid = str(session_id or "").lower()
     best = None
     if not sid or not isinstance(session_projects, dict):
         return None
-    for key, name in session_projects.items():
+    for key, value in session_projects.items():
         key = str(key).strip().lower()
-        if len(key) >= MIN_ID and sid.startswith(key) and isinstance(name, str) and name.strip():
+        if len(key) >= MIN_ID and sid.startswith(key) and _pin_parts(value):
             if best is None or len(key) > len(best[0]):
-                best = (key, name.strip())
+                best = (key, value)
     return best[1] if best else None
+
+
+def percents(shares):
+    """Whole percents for shares that add up to 1, adding up to 100 (largest remainder)."""
+    raw = [s * 100.0 for s in shares]
+    out = [int(r) for r in raw]
+    for i in sorted(range(len(raw)), key=lambda i: -(raw[i] - out[i]))[:100 - sum(out)]:
+        out[i] += 1
+    return out
+
+
+LABEL_MAX = 60     # what _clean keeps of a name
+
+
+def split_label(parts):
+    """The name a split session is listed under: "DMS 33%, A360 67%". Long project
+    names are shortened so every percent fits in LABEL_MAX characters."""
+    pcts = percents([s for _n, s in parts])
+    room = LABEL_MAX - sum(len(" %d%%" % p) for p in pcts) - 2 * (len(parts) - 1)
+    each = max(4, room // max(1, len(parts)))
+    names = [_clean(n) for n, _s in parts]
+    if sum(len(n) for n in names) > room:
+        names = [n if len(n) <= each else n[:each].rstrip() for n in names]
+    return ", ".join("%s %d%%" % (n, p) for n, p in zip(names, pcts))
+
+
+def pin_split(session_projects, session_id):
+    """[[project, share], ...] (shares adding up to 1) when a pin splits this session
+    over two or more projects, else None."""
+    parts = _pin_parts(_pin(session_projects, session_id))
+    if not parts or len(parts) < 2:
+        return None
+    return [[_clean(n), s] for n, s in parts]
+
+
+def shares(project, split=None):
+    """[(project, share)] an amount of a session is divided by: its split, else all of it
+    to its one project."""
+    if isinstance(split, list) and split:
+        try:
+            out = [(str(n), float(s)) for n, s in split]
+        except (TypeError, ValueError):
+            out = []
+        if out and all(s >= 0 for _n, s in out) and abs(sum(s for _n, s in out) - 1) < 1e-6:
+            return out
+    return [(project, 1.0)]
+
+
+def divide(n, parts):
+    """A whole count divided by shares into whole counts that add up to it exactly."""
+    n = int(n or 0)
+    raw = [n * s for s in parts]
+    out = [int(r) for r in raw]
+    for i in sorted(range(len(raw)), key=lambda i: -(raw[i] - out[i]))[:n - sum(out)]:
+        out[i] += 1
+    return out
+
+
+def divide_counts(block, parts):
+    """A list of counts divided by shares: one list per share, each position adding up
+    to the original count."""
+    cols = [divide(v, parts) for v in block]
+    return [[c[i] for c in cols] for i in range(len(parts))]
+
+
+def split_models(models, parts):
+    """{model: counts} divided by shares: one {model: counts} per share, each count
+    adding up to the original exactly."""
+    out = [{} for _ in parts]
+    for key, block in (models or {}).items():
+        if not isinstance(block, (list, tuple)):
+            continue
+        for i, piece in enumerate(divide_counts(block, parts)):
+            out[i][key] = piece
+    return out
+
+
+def session_override(session_projects, session_id):
+    """The project a session was pinned to by id in config.json, or None.
+
+    Keys are full session ids or prefixes of at least 8 characters; the longest
+    matching key wins. A split pin ({project: weight}) gives its label,
+    "DMS 33%, A360 67%" (pin_split gives the shares).
+    """
+    parts = _pin_parts(_pin(session_projects, session_id))
+    if not parts:
+        return None
+    return parts[0][0] if len(parts) == 1 else split_label(parts)
 
 
 def excluded(rules, session_id="", texts=()):
@@ -308,7 +419,7 @@ def decide(folder, title=None, rules=None, no_folder=False, session_id=None,
     if no_folder or "/scratch-workspaces/" in folder:
         folder = ""
     name = session_override(session_projects, session_id)
-    why = PINNED if name else None
+    why = (SPLIT if pin_split(session_projects, session_id) else PINNED) if name else None
     if not name:
         hit = by_rule_why(rules, folder, title, titles, content)
         if hit:
@@ -339,6 +450,11 @@ def resolve(folder, title=None, rules=None, no_folder=False, session_id=None,
 def rule_names(rules, session_projects=None, catch_all=None, other=None):
     """Every name a session can be filed under by the settings (not by a folder's name)."""
     out = set(_clean(r["name"]) for r in rules or [] if isinstance(r, dict) and r.get("name"))
-    out.update(_clean(v) for v in (session_projects or {}).values() if isinstance(v, str))
+    for v in (session_projects or {}).values():
+        parts = _pin_parts(v)
+        if parts:
+            out.update(_clean(n) for n, _s in parts)
+            if len(parts) > 1:
+                out.add(_clean(split_label(parts)))
     out.update(_clean(v) for v in (catch_all, other) if v)
     return out

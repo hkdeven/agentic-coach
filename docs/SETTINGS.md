@@ -103,11 +103,12 @@ The coach page lists every session with its project and the reason in plain word
 Two more keys, both optional:
 
 - `session_projects`: pin one session to a project by its id. It wins over every rule. The key is the full session id or its first 8 or more characters.
+  - Split pin: a session that served two or more projects takes a map of project name to weight instead of one name, for example `{"DMS": 1, "A360": 2}`. Every amount of that session (cost, tokens, time, per-day values) is divided by those weights wherever amounts are added up by project: the Overview, the Cost view, the weekly cost table, the ledger, the live feed and comparisons. Here DMS gets one third and A360 two thirds, and the parts always add up to the session's whole amount. The session still shows once in session lists, as "DMS 33%, A360 67%", with the reason "split by a pin"; picking one project in the Sessions table shows its share of the cost. Weights must be positive numbers; a pin with a weight that is not, or with no project, is ignored, the same as a pin whose name is empty. A map with one project is a plain pin.
 - `other_project`: one shared name for sessions that have no folder and match no rule, so one-off chats collapse into one row instead of one row per title.
 
 ```json
 {
- "session_projects": {"1a2b3c4d": "Shop website"},
+ "session_projects": {"1a2b3c4d": "Shop website", "b097bcb2": {"DMS": 1, "A360": 2}},
  "other_project": "One-off chats"
 }
 ```
@@ -225,7 +226,7 @@ Every key `config.json` can hold, all optional:
 | `notify` | `true` sends one push notification per recap |
 | `evidence_on_page` | `true` or `false`: session excerpts on the page (default: on for a local page, off for a published one) |
 | `projects` | your own project rules |
-| `session_projects` | pin a session to a project by id |
+| `session_projects` | pin a session to a project by id, or split it over projects by weight (`{"DMS": 1, "A360": 2}`) |
 | `other_project` | one shared name for chats with no folder and no matching rule |
 | `catch_all_project` | the project for every session that fits no rule |
 | `exclude` | work that is never shown |

@@ -787,9 +787,14 @@ def refresh(projects_dir=None, now=None, cfg=None, scope=None, stats=None):
             # claims it now and its project still exists: it stays where it is.
             project, why = entry["project"], entry["why"]
         hidden = bool(entry.get("hidden")) or bool(scope.hidden(probe, pdir, project))
+        split = naming.split(sid) if why == PR.SPLIT else None
         changed = (entry.get("project") != project or bool(entry.get("hidden")) != hidden
-                   or entry.get("why") != why)
+                   or entry.get("why") != why or entry.get("split") != split)
         entry["project"], entry["hidden"], entry["why"] = project, hidden, why
+        if split:
+            entry["split"] = split
+        else:
+            entry.pop("split", None)
         if hidden:                              # nothing is kept for work that is never shown
             blank = new_entry(False)
             blank.update({k: entry[k] for k in ("off", "size", "mtime", "sid", "pdir", "parent")})
@@ -1010,7 +1015,7 @@ def add_up(cache, scope=None):
             _merge(tot.hours.setdefault(hour, {}), models)
             row = tot.days.setdefault(day, {}).setdefault(
                 sid, {"project": project, "why": owner.get("why"), "title": _title(owner.get("meta")),
-                      "m": {}})
+                      "split": owner.get("split"), "m": {}})
             _merge(row["m"], models)
             _merge(tot.mcost.setdefault(day, {}).setdefault("sub" if e.get("sub") else "main", {}),
                    models)
@@ -1059,8 +1064,9 @@ def _day_tokens(sessions):
 
 
 def filed_now(cache):
-    """{session id: (project, reason, title)} for every session the cache has filed,
-    and None for a session the cache marks hidden (its ledger rows are not shown either)."""
+    """{session id: (project, reason, title, split)} for every session the cache has
+    filed, and None for a session the cache marks hidden (its ledger rows are not shown
+    either). split: the shares of a session a pin splits, else None."""
     out = {}
     for e in (cache.get("files") or {}).values():
         if e.get("sub") or e.get("skip") or not e.get("sid"):
@@ -1068,7 +1074,7 @@ def filed_now(cache):
         if e.get("hidden"):
             out[e["sid"]] = None
         elif "project" in e:
-            out[e["sid"]] = (e["project"], e.get("why"), _title(e.get("meta")))
+            out[e["sid"]] = (e["project"], e.get("why"), _title(e.get("meta")), e.get("split"))
     return out
 
 
@@ -1098,13 +1104,14 @@ def use_ledger(tot, led, today, filed=None, names=None, catch_all=None):
                 _addc(split["main"], key, P.counts(main))
                 _addc(split["sub"], key, P.counts(sub))
             if sid in filed:
-                project, why, title = filed[sid]
+                project, why, title = filed[sid][:3]
+                share = filed[sid][3] if len(filed[sid]) > 3 else None
             elif catch_all and names is not None and sess["project"] not in names:
-                project, why, title = catch_all, PR.CATCH_ALL + " (transcript gone)", ""
+                project, why, title, share = catch_all, PR.CATCH_ALL + " (transcript gone)", "", None
             else:
-                project, title = sess["project"], ""
+                project, title, share = sess["project"], "", sess.get("split")
                 why = sess.get("why") or "filed before its transcript was removed"
-            rows[sid] = {"project": project, "why": why, "title": title, "m": m}
+            rows[sid] = {"project": project, "why": why, "title": title, "split": share, "m": m}
         tot.days[day] = rows
         tot.mcost[day] = split
         tot.from_ledger.add(day)
@@ -1192,6 +1199,10 @@ def session_rows(tot, prices=None):
             row["project"] = s["project"]          # the latest day's word, should days differ
             row["title"] = s.get("title") or row["title"]
             row["reason"] = s.get("why") or row["reason"]
+            if s.get("split"):
+                row["split"] = s["split"]          # the shares the page divides its cost by
+            else:
+                row.pop("split", None)
             row["usd"] += usd
             row["days"][day] = round(usd, 4)
     rows = list(by.values())
@@ -1207,9 +1218,11 @@ def project_rows(tot, days, prices, limit=None):
     by = {}
     for d in days:
         for sid, s in (tot.days.get(d) or {}).items():
-            g = by.setdefault(s["project"], {"m": {}, "sids": set()})
-            _merge(g["m"], s["m"])
-            g["sids"].add(sid)
+            parts = PR.shares(s["project"], s.get("split"))     # a split pin divides it
+            for (name, _s), m in zip(parts, PR.split_models(s["m"], [w for _n, w in parts])):
+                g = by.setdefault(name, {"m": {}, "sids": set()})
+                _merge(g["m"], m)
+                g["sids"].add(sid)
     rows = [{"name": name, "sessions": len(g["sids"]), "usd": _usd(g["m"], prices)}
             for name, g in by.items()]
     rows.sort(key=lambda r: (-r["usd"], -r["sessions"], r["name"]))

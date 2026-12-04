@@ -483,6 +483,10 @@ class Naming(object):
     def name(self, a, pdir, path=None):
         return self.why(a, pdir, path)[0]
 
+    def split(self, sid):
+        """[[project, share], ...] when a pin splits this session, else None."""
+        return PR.pin_split(self.pins, sid)
+
     def save(self):
         self.topics.save()
 
@@ -724,6 +728,8 @@ def render_session(a, pdir, prompt_chars, max_prompts):
     s["cost"] = cost_block(a.by_model)
     s["models_tokens"] = dict(a.by_model)
     s["project_name"] = getattr(a, "project", None) or project_name(a, pdir, None)
+    if getattr(a, "split", None):
+        s["project_split"] = a.split
     if a.big_results:
         big = sorted(a.big_results, key=lambda r: -r["chars"])[:4]
         s["big_results"] = {"count": a.big_count, "chars": a.big_chars,
@@ -897,15 +903,21 @@ def build(accs, lo, hi, max_bytes, extras):
 
 
 def project_totals(accs):
-    """Tokens and dollars by project, most costly first, main and subagents apart."""
+    """Tokens and dollars by project, most costly first, main and subagents apart.
+    A session a pin splits is divided over its projects by the pin's weights."""
     groups = collections.OrderedDict()
     for a, _pdir in accs:
-        g = groups.setdefault(a.project, {"sessions": 0, "scheduled": 0, "main": {}, "sub": {}})
-        g["sessions"] += 1
-        if a.kind == "scheduled":
-            g["scheduled"] += 1
-        g["main"] = merge_models(g["main"], a.by_model)
-        g["sub"] = merge_models(g["sub"], (a.sub or {}).get("models_tokens"))
+        parts = PR.shares(a.project, getattr(a, "split", None))
+        weights = [s for _n, s in parts]
+        mains = PR.split_models(a.by_model, weights)
+        subs = PR.split_models((a.sub or {}).get("models_tokens"), weights)
+        for (name, _s), main, sub in zip(parts, mains, subs):
+            g = groups.setdefault(name, {"sessions": 0, "scheduled": 0, "main": {}, "sub": {}})
+            g["sessions"] += 1
+            if a.kind == "scheduled":
+                g["scheduled"] += 1
+            g["main"] = merge_models(g["main"], main)
+            g["sub"] = merge_models(g["sub"], sub)
     out = []
     for name, g in groups.items():
         main, subc = P.cost(g["main"]), P.cost(g["sub"])
@@ -981,6 +993,7 @@ def run(since, until, session=None, project=None, max_bytes=150000,
                 hidden.add(sid[:8])       # a date or account rule left nothing of it
             continue
         a.project = naming.name(a, pdir, path)
+        a.split = naming.split(sid)
         if scope.hidden(a, pdir, a.project):
             hidden.add(sid[:8])           # dropped whole: no totals, no prompts, no project
             continue
