@@ -222,6 +222,29 @@ def feature_plan(mode, label, stem, today, projects_dir, unattended):
     return out
 
 
+def new_projects_plan(digest, cfg, label, stem, projects_dir=None):
+    """What the plan says about new projects: those this recap created from a
+    repository's name, and the commands for grouping the catch-all's sessions.
+    Only with a catch-all project set; fails soft like the other features."""
+    if not cfg.get("catch_all_project"):
+        return {"new_projects": None}
+    mod = _module("newprojects")
+    if mod is None:
+        return {"new_projects": None}
+    try:
+        names = mod.record(digest, cfg, label)
+    except Exception:
+        names = []
+    script = os.path.join(HERE, "newprojects.py")
+    listing = [script, "list", "--digest", stem + ".json"]
+    if projects_dir:
+        listing += ["--projects-dir", projects_dir]
+    return {"new_projects": {"created": names, "catch_all": cfg["catch_all_project"],
+                             "list": listing,
+                             "add": [script, "add", "--recap", label, "--digest", stem + ".json"],
+                             "line": [script, "new", "--recap", label]}}
+
+
 def build(words, today=None, projects_dir=None, root=None, unattended=False):
     mode, first, end, label = plan(words, today)
     root = root or C.reports_dir()
@@ -295,6 +318,8 @@ def build(words, today=None, projects_dir=None, root=None, unattended=False):
     out["turns"] = t.get("turns", 0)
     out["findings_count"] = len(findings)
     out.update(feature_plan(mode, label, stem, today, projects_dir, unattended))
+    if mode != "weekly":
+        out.update(new_projects_plan(digest, cfg, label, stem, projects_dir))
     sc = SC.Scope(cfg)
     if sc.on:
         # Older reports and digests are handed to the skill to read. One that was

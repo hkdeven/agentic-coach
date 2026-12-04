@@ -27,7 +27,14 @@ Order, first hit wins:
      come to under PASSING_SHARE of the most-mentioned rule's is skipped, unless
      the rule says "any_mention": true (then one discussed mention is enough).
   b. config.json key "catch_all_project", when set: every session that fits no
-     rule is filed under it, and c, d and e below are not used;
+     rule is filed under it, and c, d and e below are not used. One exception:
+     a session that ran inside a git checkout (or one of its worktrees) whose
+     repository is not the catch-all's own (its name, tidied, is not the
+     catch-all's name) gets a new project named after that repository, in Title
+     Case words ("agentic-coach" becomes "Agentic Coach"). New work in a new
+     repository shows as its own project instead of hiding in the catch-all.
+     A plain folder that is no checkout (the home folder, a scratch folder)
+     still goes to the catch-all;
   c. a folder inside a git checkout or worktree: the main repository's folder
      name (read from the .git entry while the folder still exists, otherwise
      taken from well-known worktree path shapes);
@@ -45,9 +52,11 @@ import re
 NO_FOLDER = "No folder"
 HOME_FOLDER = "Home folder"
 _GLOB_CHARS = re.compile(r"[*?\[]")
-# <repo>/.claude/worktrees/<name>[/...] and <repo>/.worktrees/<name>[/...]
+# <repo>/.claude/worktrees/<name>[/...], <repo>/.worktrees/<name>[/...] and
+# <repo>-wt/<name>[/...] (worktrees kept beside the repository)
 _WORKTREE_SHAPES = (re.compile(r"^(.*?)/\.claude/worktrees/[^/]+(?:/.*)?$"),
-                    re.compile(r"^(.*?)/\.worktrees/[^/]+(?:/.*)?$"))
+                    re.compile(r"^(.*?)/\.worktrees/[^/]+(?:/.*)?$"),
+                    re.compile(r"^(.*?)-wt/[^/]+(?:/.*)?$"))
 _cache = {}
 
 
@@ -61,7 +70,7 @@ def _matches(pattern, text):
     return pattern in text
 
 
-FILING = 2              # raise it when the way a session is filed changes: every session is then filed again
+FILING = 3              # raise it when the way a session is filed changes: every session is then filed again
 CONTENT_MIN = 10        # mentions by Claude needed when the person never typed the word
 CONTENT_PER_1000 = 8    # and at least this many of them for every 1,000 lines of the transcript
 LINES_KEY = "#lines"    # in a content mapping: how many lines the transcript has
@@ -69,6 +78,7 @@ PASSING_SHARE = 0.2     # under this share of the most-mentioned rule's words: a
 PINNED = "pinned"
 CATCH_ALL = "no match, catch-all"
 BY_FOLDER = "named after its folder"
+NEW_BY_FOLDER = "no rule fits, new project named after its repository"
 _SOURCE_ORDER = (0, 2, 3, 1)        # prompt, agent brief, tool call, reply: filing.SOURCES indexes
 _SOURCE_WORDS = ("in a prompt", "in a reply", "in an agent brief", "in a tool call")
 
@@ -266,31 +276,64 @@ def _git_main(folder):
     return None
 
 
-def by_folder(folder):
-    """Rules b and c for a folder path."""
+def _folder_info(folder):
+    """(the name rules c and d give a folder path, True when it is a repository's)."""
     folder = folder.rstrip("/") or "/"
     if folder in _cache:
         return _cache[folder]
-    name = None
+    name, repo = None, False
+    home = os.path.normpath(os.path.expanduser("~"))
     if os.path.isdir(folder):
         main = _git_main(folder)
         if main:
             name = os.path.basename(main.rstrip("/"))
             if name.endswith(".git"):
                 name = name[:-4]
+            # a home folder or root kept under git (dotfiles) is no project's repository
+            repo = os.path.normpath(main) not in (home, "/")
     if not name:
         for shape in _WORKTREE_SHAPES:
             m = shape.match(folder)
             if m and m.group(1):
-                name = os.path.basename(m.group(1))
+                # the shape names a repository only for a worktree that is gone: a folder
+                # that is there and in no checkout is no repository's
+                name, repo = os.path.basename(m.group(1)), not os.path.isdir(folder)
                 break
     if not name:
-        if os.path.normpath(folder) == os.path.normpath(os.path.expanduser("~")):
+        if os.path.normpath(folder) == home:
             name = HOME_FOLDER
         else:
             name = os.path.basename(folder) or folder
-    _cache[folder] = name
-    return name
+    _cache[folder] = (name, repo)
+    return name, repo
+
+
+def by_folder(folder):
+    """Rules c and d for a folder path."""
+    return _folder_info(folder)[0]
+
+
+def repo_name(folder):
+    """The repository a folder belongs to (a worktree resolves to its main
+    repository), or None for a folder that is in no git checkout."""
+    name, repo = _folder_info(folder) if folder else (None, False)
+    return name if repo and name else None
+
+
+def tidy_name(name):
+    """A repository name as a project name: "agentic-coach" -> "Agentic Coach".
+    Words already holding a capital ("A360", "iOS") keep their spelling."""
+    words = [w for w in re.split(r"[-_.\s]+", str(name or "")) if w]
+    return " ".join(w if w != w.lower() else w[:1].upper() + w[1:] for w in words)
+
+
+def _key(name):
+    return re.sub(r"[^a-z0-9]", "", str(name or "").lower())
+
+
+def same_project(a, b):
+    """True when two names are one project spelt differently ("a360" and "A360")."""
+    return bool(_key(a)) and _key(a) == _key(b)
 
 
 def _clean(name):
@@ -316,7 +359,15 @@ def decide(folder, title=None, rules=None, no_folder=False, session_id=None,
             if catch_all and _clean(name) == catch_all:
                 why = CATCH_ALL          # the catch-all written as a rule too: the same reason
     if not name and catch_all:
-        name, why = catch_all, CATCH_ALL
+        own = repo_name(os.path.expanduser(folder))
+        if own and not same_project(own, catch_all):
+            name, why = tidy_name(own), NEW_BY_FOLDER      # a new repository: its own project
+            for known in sorted(rule_names(rules, session_projects, None, other)):
+                if same_project(known, name):
+                    name = known               # a project of that name exists: its spelling
+                    break
+        else:
+            name, why = catch_all, CATCH_ALL
     if not name and folder:
         name, why = by_folder(os.path.expanduser(folder)), BY_FOLDER
     if not name and other:

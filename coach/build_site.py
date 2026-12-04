@@ -633,11 +633,14 @@ _CHECKED_RE = re.compile(r"^\s*(?:[-*]\s+)?Checked:\s*(.*)$")
 _ESTIMATES_RE = re.compile(r"^\s*(?:[-*]\s+)?Estimates:\s*(.*)$")
 
 
-def take_checked(lines):
+_NEW_PROJECTS_RE = re.compile(r"^\s*(?:[-*]\s+)?New projects:\s*(.*)$")
+
+
+def take_checked(lines, label_re=_CHECKED_RE):
     """(the other lines, the text of the `Checked:` line or "")."""
     rest, checked = [], ""
     for line in lines:
-        m = _CHECKED_RE.match(line.replace("**", ""))
+        m = label_re.match(line.replace("**", ""))
         if m:
             checked = m.group(1).strip()
         else:
@@ -747,6 +750,7 @@ def parse_daily(text, hide=NO_HIDE):
     lines, t_head, t_bul = take_labeled(lines, _TOTALS_RE)
     lines, e_head, e_bul = take_labeled(lines, _ESTIMATES_RE)
     lines, checked = take_checked(lines)
+    lines, new_projects = take_checked(lines, _NEW_PROJECTS_RE)
     items, note = parse_items(lines)
     t_list = [cut(x, 300) for x in totals_list(t_head, t_bul)][:8]
     e_list = [cut(x, 300) for x in estimates_list(e_head, e_bul)][:8]
@@ -769,7 +773,8 @@ def parse_daily(text, hide=NO_HIDE):
             "totals_list": t_list,
             "estimates": "" if hide.text(estimates) else estimates,
             "estimates_list": e_list,
-            "checked": "" if hide.text(checked) else checked}
+            "checked": "" if hide.text(checked) else checked,
+            "new_projects": "" if hide.text(new_projects) else new_projects}
 
 
 _SECTION_RE = re.compile(r"^##\s+(.*)$")
@@ -3926,6 +3931,7 @@ th[aria-sort="ascending"] .sortbtn, th[aria-sort="descending"] .sortbtn { color:
       root.appendChild(itemList(d, d.items, false));
     }
     if (d.checked) { root.appendChild(h("p", { class: "checked", text: "Checked: " + d.checked })); }
+    if (d.new_projects) { root.appendChild(h("p", { class: "checked", text: "New projects: " + d.new_projects })); }
     if (d.other && d.other.length) {
       root.appendChild(h("details", { class: "fold" },
         h("summary", { text: "Other detector findings (" + d.other.length + ")" }), findingList(d.other, true)));

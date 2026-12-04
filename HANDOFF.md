@@ -1,5 +1,20 @@
 # agentic-coach handoff
 
+## 2026-12-04: new projects found, not hidden in the catch-all
+
+Branch `feat/new-project-detection` (worktree `~/Code/Personal/agentic-coach-wt/new-projects`), pushed, no PR, no version bump (the release branch does that). Not live.
+
+Done: a session no rule fits that ran in another repository (worktrees resolve to it) gets a project named after it in Title Case, reason "no rule fits, new project named after its repository" (`coach/projects.py`, FILING 3 so everything is refiled). The daily recap's step 5b has Claude group the catch-all's unmatched sessions by topic and add rules through `coach/newprojects.py add` (backs up config.json, inserts right above the catch-all's rule, refuses short, wildcard and folder-path texts). Each recap ends with a `New projects:` line, shown on the page. Docs: `docs/SETTINGS.md`, "New projects are found".
+
+Judgement calls to confirm: plain non-repo folders (home, ~/Code/Allied, scratch) stay in the catch-all; at most three topic projects per recap; the first recap after install lists every repository used that day as new.
+
+Verification (Dec 4)
+Ran: python3 -m unittest discover -s tests (exit 0: 802 tests, 23 new in tests/test_newprojects.py); `newprojects.py list` on the real Dec 3 digest with a scratch copy of the coach home (12 catch-all sessions listed)
+Exercised: decide() on real folders (agentic-coach worktree -> Agentic Coach; A360, ~/Code/Allied, home -> A360)
+Review: 1 subagent on the diff, 1 round. Fixed 5 (name case split a project, projects.py decide; add made a second rule for "Shop admin" vs "Shop Admin"; add accepted texts in the catch-all's folder path or wildcards, newprojects.py; "-wt" shape named existing plain folders; docs said "below every other rule"). Dismissed 1 (a deleted repo folder whose transcript remains goes back to the catch-all on refile: only the folder is gone, no repo evidence left; rare, mostly /tmp clones).
+Left to CI and the Nightly: nothing else runs in CI for this repo
+Not verified: a real scheduled recap running step 5b end to end; the page line in a browser (string check only); merge with feat/split-pins
+
 ## 2026-12-03: 1.7.0, sessions filed by what they discussed, and a Sessions audit table
 
 Asked by Deven: file sessions under the right project and let him audit the filing. Branch `feat/coach-project-filing` (worktree `~/Code/Personal/.worktrees/coach-project-filing`), pushed, no PR. Not live: the installed plugin is still 1.6.0 until this merges and the plugin updates.

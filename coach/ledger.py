@@ -285,7 +285,8 @@ def refile(led, scanned, names=(), catch_all=None, only_scanned=False):
                 project, why = now[sid]
             elif only_scanned:
                 continue
-            elif catch_all and sess["project"] not in names:
+            elif (catch_all and sess["project"] not in names
+                  and sess.get("why") != PR.NEW_BY_FOLDER):     # a repository's project stays
                 project, why = catch_all, PR.CATCH_ALL + " (transcript gone)"
             else:
                 project, why = sess["project"], sess.get("why") or "filed before its transcript was removed"
