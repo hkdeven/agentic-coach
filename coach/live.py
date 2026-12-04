@@ -779,7 +779,7 @@ def refresh(projects_dir=None, now=None, cfg=None, scope=None, stats=None):
         """Name a session's project and say whether an exclude rule hides it."""
         probe = _Probe(sid, entry["meta"])
         project, why = naming.why(probe, pdir, path)
-        if (why in (PR.CATCH_ALL, PR.BY_FOLDER) and entry.get("project") in names
+        if (why in (PR.CATCH_ALL, PR.BY_FOLDER, PR.NEW_BY_FOLDER) and entry.get("project") in names
                 and str(entry.get("why") or "").startswith("mentions ")
                 and not naming.topics.known(path) and not os.path.exists(path)):
             # It was filed by what it discussed, and neither the transcript nor its counts
@@ -1106,7 +1106,8 @@ def use_ledger(tot, led, today, filed=None, names=None, catch_all=None):
             if sid in filed:
                 project, why, title = filed[sid][:3]
                 share = filed[sid][3] if len(filed[sid]) > 3 else None
-            elif catch_all and names is not None and sess["project"] not in names:
+            elif (catch_all and names is not None and sess["project"] not in names
+                  and sess.get("why") != PR.NEW_BY_FOLDER):      # a repository's project stays
                 project, why, title, share = catch_all, PR.CATCH_ALL + " (transcript gone)", "", None
             else:
                 project, title, share = sess["project"], "", sess.get("split")

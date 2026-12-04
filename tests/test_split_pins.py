@@ -166,6 +166,29 @@ class Ledger(Home):
         self.assertNotIn("split", row)
         self.assertEqual(sorted(r["name"] for r in L.totals(led, TODAY, TODAY)["by_project"]), ["ACV", "DMS"])
 
+    def test_a_split_pin_and_a_new_repository_share_one_scan(self):
+        repo = os.path.join(os.path.realpath(self.tmp), "Code", "shop-site")
+        os.makedirs(os.path.join(repo, ".git"))
+        PR._cache.clear()
+        try:
+            self.transcript(SID, [user("work on both"), asst("Done.", mid="m1", out=9000)])
+            self.transcript("cccccccc-0001", [user("tidy the shop", cwd=repo),
+                                              asst("Done.", mid="m2", out=3000, cwd=repo)],
+                            pdir="-Code-shop-site")
+            self.config(projects=[{"name": "A360", "match": ["a360"]}],
+                        catch_all_project="A360", session_projects=PIN)
+            led, _r = L.update(TODAY, TODAY, self.projects)
+            rows = led["days"][TODAY]["sessions"]
+            self.assertEqual((rows[SID]["project"], rows[SID]["why"]), ("DMS 33%, A360 67%", PR.SPLIT))
+            new = rows["cccccccc-0001"]
+            self.assertEqual((new["project"], new["why"]), ("Shop Site", PR.NEW_BY_FOLDER))
+            self.assertNotIn("split", new)
+            t = L.totals(led, TODAY, TODAY)
+            self.assertEqual(sorted(r["name"] for r in t["by_project"]), ["A360", "DMS", "Shop Site"])
+            self.assertAlmostEqual(sum(r["usd"] for r in t["by_project"]), t["usd"], places=9)
+        finally:
+            PR._cache.clear()
+
 
 class Feed(Home):
     def test_the_feed_divides_projects_and_lists_the_session_once(self):
