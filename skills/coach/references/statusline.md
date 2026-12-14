@@ -7,19 +7,19 @@ The coach can show its nudge in the Claude Code status line, the row above the f
 Quiet, when nothing is wrong, it shows two things only:
 
 ```
-ctx 182k 18% | $4.21
+ctx 182k 52% | $4.21
 ```
 
 When something is over a threshold it adds a marker, the reason, and one short action:
 
 ```
-ctx 512k 51% !! | $41.20 | last turn 4.2x first | compact or hand off
-ctx 310k 31% ! | $9.80 | idle 1h12m | cache cold: compact before continuing
+ctx 312k 89% !! | $41.20 | last turn 4.2x first | compact or hand off
+ctx 210k 60% ! | $9.80 | idle 1h12m | cache cold: compact before continuing
 ```
 
 | Part | Meaning |
 |---|---|
-| `ctx 182k 18%` | Tokens in the context window now, and the share of the window used. Every turn re-reads all of it. |
+| `ctx 182k 52%` | Tokens in the context now, and the share used of the working limit: 350k tokens, the point to write the handoff, ahead of Claude Code's autocompact near 400k (the same figure the context-heat mod uses). A model whose window is smaller than 350k is measured against its window. Past the limit the percent goes above 100. Every turn re-reads all of it. |
 | `!` | Context passed the first threshold. No action yet, but a long break from here will be costly. |
 | `!!` | Context passed the coach's context threshold, the same one the end-of-turn nudge uses. |
 | `$4.21` | Estimated cost of the session so far, at list price. It can differ from the bill. |
@@ -35,15 +35,16 @@ Markers and reasons are coloured (yellow for a warning, red for over). The quiet
 
 | What | Default | Where it comes from |
 |---|---|---|
-| `!` on context | 200k tokens, or 70% of the window | `idle_context` in `coach/signals.py`; `ctx_warn_pct` |
-| `!!` on context, with `compact or hand off` | 500k tokens, or 85% of the window | `peak_context` in `coach/signals.py`; `ctx_over_pct` |
+| `!` on context | 200k tokens, or 70% of the working limit | `idle_context` in `coach/signals.py`; `ctx_warn_pct` |
+| `!!` on context, with `compact or hand off` | 500k tokens, or 85% of the working limit (about 298k on a large window, so always by 350k) | `peak_context` in `coach/signals.py`; `ctx_over_pct` |
+| The working limit | 350k tokens, or the model's window when that is smaller | `CONTEXT_LIMIT` in `coach/statusline.py` |
 | `last turn Nx first` | 3 times the first turn, and the turn has cost at least $0.50 | `turn_multiple`, `turn_floor_usd` |
 | `idle ...` and `cache cold: ...` | cache expired and 200k tokens or more to re-send | `idle_context` in `coach/signals.py` |
 | Cache life when Claude Code does not report it | 60 minutes without any movement | `idle_gap_min` in `coach/signals.py` |
 
 How each is worked out:
 
-- Context comes from `context_window.current_usage` (input plus cache reads and writes). If that is empty, from `used_percentage` and `context_window_size`.
+- Context comes from `context_window.current_usage` (input plus cache reads and writes). If that is empty, from `used_percentage` and `context_window_size`. The percent shown is those tokens over the working limit when `context_window_size` is larger than it; otherwise it is the share of the window.
 - A turn is one `prompt_id`. Its cost is the change in `cost.total_cost_usd` while that prompt was the current one. The first turn is the first one that cost a cent or more, in a session the script saw from its start (no prompt yet and no cost yet). If the status line was turned on in the middle of a session, or the session was resumed with cost already on it, there is no first turn to compare with and this part stays off for that session. Cost spent by background agents between two prompts counts towards the later prompt.
 - The cache is cold when the time in `prompt_cache.expires_at` has passed. Time since the last turn is that time less the cache life (`ttl`, 5 minutes or 1 hour). The number of tokens to re-send is `prompt_cache.recache_tokens_if_cold`, or the context size when that is empty. These figures cover the main conversation only, so the cold warning can also show during a turn, while the main conversation waits a long time on a tool or on subagents. It is still true then: the next request re-sends the context.
 - The script never reads the transcript. It keeps one small file per session, `~/.claude/coach/state/<session>.statusline.json`, holding the cost at the start of the current turn and the cost of the first turn. Files older than 30 days are removed when a new session starts.

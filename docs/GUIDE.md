@@ -224,12 +224,12 @@ State: `~/.claude/coach/applied.jsonl` (what was applied and undone), `~/.claude
 The coach can show its nudge in the Claude Code status line, the row above the footer. A script on your machine draws it, so it costs no tokens and sends nothing anywhere.
 
 ```
-ctx 182k 18% | $4.21
-ctx 512k 51% !! | $41.20 | compact or hand off
-ctx 310k 31% ! | $9.80 | idle 1h12m | cache cold: compact before continuing
+ctx 182k 52% | $4.21
+ctx 312k 89% !! | $41.20 | compact or hand off
+ctx 210k 60% ! | $9.80 | idle 1h12m | cache cold: compact before continuing
 ```
 
-- 🔕 Quiet when all is well: context size and cost so far.
+- 🔕 Quiet when all is well: context size and cost so far. The percent is the share used of a 350k working limit, the point to write the handoff before Claude Code's autocompact near 400k (a model with a smaller window is measured against its window).
 - ⚠️ `!` means the context passed the first threshold, `!!` the second. The thresholds are the same ones the end-of-turn nudge uses.
 - 🧊 `cache cold` means the next turn re-sends the whole context at full price: compact first, or hand off to a new session.
 - 🙋 A plugin cannot set a status line by itself. Turn it on in `/agentic-coach:coach setup`, which shows the exact JSON it would add to `~/.claude/settings.json` and asks. If you already have a status line, yours stays: the coach can wrap it or give you a command to call from your own script.

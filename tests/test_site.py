@@ -757,7 +757,7 @@ class NewSectionsTest(SiteBase):
         # status line: off here, with the legend and the thresholds
         self.assertIn('<span class="pill">off</span>', body)
         self.assertIn("Off: no status line is set.", body)
-        self.assertIn("<code>ctx 182k 18%</code>", body)
+        self.assertIn("<code>ctx 182k 52%</code>", body)
         self.assertIn("Context marker !!", body)
         # the weekly view carries the new sections as data
         week = self.page_data(page)["weeklies"][0]
