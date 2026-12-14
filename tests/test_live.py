@@ -1655,9 +1655,30 @@ class Running(Home):
         self.assertEqual((r["project"], r["branch"], r["model"]), ("alpha", "main", "Fable 5.2"))
         self.assertEqual(r["started"][:19], "2026-11-23T10:29:00")
         # context = input + cache read + cache write + output of the last assistant message
-        self.assertEqual(r["context_left_tokens"], 1000000 - 641002)
-        self.assertEqual(r["context_pct"], 64)
-        self.assertEqual(r["level"], "crit")            # over signals.T peak_context
+        # measured against the 350k working limit, not the 1M window: over it, nothing left
+        self.assertEqual(r["context_left_tokens"], 0)
+        self.assertEqual(r["context_pct"], 183)
+        self.assertEqual(r["level"], "crit")
+
+    def test_context_is_measured_against_the_working_limit(self):
+        # the context-heat mod's figures: 350k is the point to hand off, ahead of autocompact near 400k
+        self.assertEqual(SL.CONTEXT_LIMIT, 350000)
+        self.assertEqual((LV.context_limit(1000000), LV.context_limit(200000)), (350000, 200000))
+        # a 1M-window model (seen above 200k in s0 today) now at 161k: 46%, 189k left
+        self.transcript("s0", [user("go", at(TODAY, 8)),
+                               asst("msg_0", at(TODAY, 8, 1), usage(0, 0, 250000, 0))], mtime=NOW - 3000)
+        self.transcript("s1", [user("go", at(TODAY, 12)),
+                               asst("msg_1", at(TODAY, 12, 1), usage(1000, 0, 160000, 0))], mtime=NOW - 5)
+        r = self.feed()["running"][0]
+        self.assertEqual((r["context_pct"], r["context_left_tokens"], r["level"]), (46, 189000, "ok"))
+
+    def test_context_past_the_working_limit(self):
+        for used, want in ((349999, (100, 1, "crit")), (350000, (100, 0, "crit")),
+                           (360000, (103, 0, "crit")), (420000, (120, 0, "crit"))):
+            self.transcript("s1", [user("go", at(TODAY, 12)),
+                                   asst("msg_1", at(TODAY, 12, 1), usage(0, 0, used, 0))], mtime=NOW - 5)
+            r = self.feed()["running"][0]
+            self.assertEqual((r["context_pct"], r["context_left_tokens"], r["level"]), want, used)
 
     def raw(self, path, line):
         """Append one line exactly as Claude Code writes it (no spaces), keeping the file's time."""

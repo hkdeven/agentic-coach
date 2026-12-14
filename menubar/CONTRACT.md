@@ -65,7 +65,7 @@ Written atomically (write temp file, rename) by `python3 coach/live.py write`, a
   },
   "running": [
     {"project": "agentic-coach", "branch": "main", "model": "Fable 5.2",
-     "started": "2026-11-23T10:29:00+02:00", "context_pct": 64, "context_left_tokens": 359000, "level": "warn"}
+     "started": "2026-11-23T10:29:00+02:00", "context_pct": 64, "context_left_tokens": 126000, "level": "warn"}
   ],
   "tips": [
     {"title": "agentic-coach, main has passed 600k of context.", "advice": "Compact or hand off before the next big step.", "pattern": "context_bloat"}
@@ -88,6 +88,6 @@ Field rules:
   - Readers that do not know the period ignore it; a reader given a feed without it shows "No data for this period".
 - `running[].started` is the first message of the session's current run, not of the session: a session that was closed and resumed (Claude Code writes a `cost-state` record when it closes one), or left untouched for 6 hours, starts a new run with its next message.
 - `limits.rows` keys: `five_hour`, `weekly`, then one `weekly_<model>` per model row. `pace_pct` is used percent minus elapsed percent of the window (positive means over pace, negative means in reserve). `runs_out_at` is null unless over pace and computable. `level`: ok below 70, warn 70 to 89, crit 90 and up. `rows` is empty and `as_of` null when no limit data has been seen; readers then hide the limits block.
-- `running`: sessions whose transcript changed in the last 10 minutes. `level` follows the coach's context thresholds in `signals.T`.
+- `running`: sessions whose transcript changed in the last 10 minutes. `level` follows the coach's context thresholds in `signals.T`. `context_pct` and `context_left_tokens` are measured against the 350k working limit (the handoff point, ahead of autocompact near 400k), or a smaller model window; `context_pct` may pass 100 and `context_left_tokens` is then 0 (1.8.1).
 - `tips`: up to 3 from the latest findings, most severe first, in the coach's own wording.
 - Readers must tolerate a missing file, a missing key and `version` above 1 (show "Update the coach" instead of crashing).

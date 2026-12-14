@@ -81,7 +81,10 @@ Rules:
   and resumed, or left untouched for 6 hours, starts a new run.
   Only the tail of the file is read for it. Context is input + cache read +
   cache write + output of its last assistant message. The window is 1M tokens
-  for a model that has been seen above 200k on this machine, else 200k.
+  for a model that has been seen above 200k on this machine, else 200k. Percent
+  and tokens left are measured against the working limit (statusline.CONTEXT_LIMIT,
+  350k: the point to write the handoff, ahead of the autocompact near 400k), or
+  against the window where the window is smaller than that.
 - Limits come only from the percentages Claude Code hands the status line
   (statusline.py keeps them in state/limits.json). Pace is used percent less
   the share of the window that had passed when they were seen. Nothing is said
@@ -1703,6 +1706,12 @@ def window_for(model, peaks=None, context=0):
     return SMALL_WINDOW
 
 
+def context_limit(window):
+    """What a session's context is measured against: the working limit, or a smaller window."""
+    import statusline
+    return statusline.context_limit(window)
+
+
 def context_level(tokens, pct, T):
     """ok, warn or crit, on the same thresholds as the status line (signals.T)."""
     if tokens >= T["ctx_over_tokens"] or pct >= T["ctx_over_pct"]:
@@ -1735,15 +1744,15 @@ def running(cache, tot, now, scope=None, prices=None):
         last = tail_usage(path)
         if not last:
             continue
-        window = window_for(last["model"], tot.peak, last["context"])
-        pct = int(round(100.0 * last["context"] / window))
+        limit = context_limit(window_for(last["model"], tot.peak, last["context"]))
+        pct = int(round(100.0 * last["context"] / limit))      # passes 100 once over the limit
         began = e["meta"].get("run") or e["meta"].get("first")     # this run, not the session's first day
         first = C.ts_epoch(began) if began else None
         out.append({"project": e["project"], "branch": last["branch"] or e["meta"].get("branch"),
                     "model": _model_name(last["model"], prices),
                     "started": local_iso(first) if first is not None else None,
                     "context_pct": pct,
-                    "context_left_tokens": max(0, window - last["context"]),
+                    "context_left_tokens": max(0, limit - last["context"]),
                     "level": context_level(last["context"], pct, T),
                     "_t": e.get("mtime", 0)})
     out.sort(key=lambda r: -r["_t"])

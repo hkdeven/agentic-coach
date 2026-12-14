@@ -130,7 +130,7 @@ All numbers below are samples.
   },
   "running": [
     {"project": "widget-shop", "branch": "main", "model": "Opus 5.5",
-     "started": "2026-11-23T10:29:00+02:00", "context_pct": 64, "context_left_tokens": 359000, "level": "warn"}
+     "started": "2026-11-23T10:29:00+02:00", "context_pct": 64, "context_left_tokens": 126000, "level": "warn"}
   ],
   "tips": [
     {"title": "widget-shop has passed 600k of context.", "advice": "Compact or hand off before the next big step.",
@@ -206,8 +206,8 @@ All time only:
 `running`: sessions whose transcript changed in the last 10 minutes, most recent first.
 
 - `started`: the first message of the session's current run. A session that was closed and resumed, or left untouched for 6 hours, starts a new run.
-- `context_pct` and `context_left_tokens`: the last message's context against the model's window (1M for a model seen above 200k on this machine, else 200k).
-- `level`: from the coach's own context thresholds, as in the status line.
+- `context_pct` and `context_left_tokens`: the last message's context against the working limit of 350k tokens (`CONTEXT_LIMIT` in `coach/statusline.py`): the point to write the handoff, ahead of Claude Code's autocompact near 400k, and the figure the context-heat mod uses. A model with a 200k window (one never seen above 200k on this machine) is measured against its window. `context_pct` is used over the limit as a whole percent and passes 100 once over it; `context_left_tokens` is the limit less used, never below 0. A session at 161k reads 46 and 189000.
+- `level`: from the coach's own context thresholds, as in the status line: `warn` from 200k tokens or 70 percent, `crit` from 85 percent (about 298k on a large window), so a session at or past 350k is always `crit`.
 
 `tips`: up to three from the latest findings, most severe first, in the coach's own wording.
 

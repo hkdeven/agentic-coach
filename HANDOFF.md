@@ -1,5 +1,14 @@
 # agentic-coach handoff
 
+## 2026-12-14: 1.8.1, context measured against 350k, not the 1M window
+
+Branch `fix/context-limit-350k` (worktree `~/Code/Personal/agentic-coach-wt/context-350k`), PR open against main, not merged, not live. Version 1.8.0 to 1.8.1.
+- Bug: a running session at 161k read "16% context, 839k left" (against the 1M window). Claude Code autocompacts near 400k and the context-heat mod measures toward 350k, so it should read 46%, 189k left.
+- Fix: one constant, `CONTEXT_LIMIT = 350000` in `coach/statusline.py`. The live feed's `context_pct` and `context_left_tokens` (`coach/live.py`, `running`) and the status line's percent use it where the model's window is larger; a 200k-window model keeps its window. The percent passes 100 over the limit; tokens left stop at 0. Level thresholds unchanged (warn 200k or 70%, crit 85%), so crit starts near 298k and always holds at 350k.
+- Feed `version` and `CACHE_VERSION` not bumped: same fields, and running rows are never cached. No Swift change.
+- Until 1.8.1 is merged and the plugin updated, the installed menu bar app and page keep the old figures: the once-a-minute feed runs the installed 1.8.0 code.
+- Not changed: the recap's `peak_context` finding (500k, `coach/signals.py`), which autocompact near 400k now keeps most sessions under. Worth a decision.
+
 ## 2026-12-04: 1.8.0 release, split pins and new projects pooled
 
 Branch `release/2026-12-04-splits-new-projects` (worktree `~/Code/Personal/agentic-coach-wt/release`) merges feat/split-pins (d084e0c) and feat/new-project-detection (d3d367b); version 1.7.2 to 1.8.0. PR open, not merged, not live.

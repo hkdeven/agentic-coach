@@ -97,12 +97,27 @@ class RenderTest(Base):
         self.assertEqual(T["cold_tokens"], signals.T["idle_context"])
 
     def test_context_warn_marker_no_action(self):
-        out = self.line(payload(tokens=310000, size=1000000, cost=9.8))
-        self.assertEqual(out, "ctx 310k 31% ! | $9.80")
+        out = self.line(payload(tokens=210000, size=1000000, cost=9.8))
+        self.assertEqual(out, "ctx 210k 60% ! | $9.80")
 
     def test_context_over_marker_and_action(self):
         out = self.line(payload(tokens=512000, size=1000000, cost=41.2))
-        self.assertEqual(out, "ctx 512k 51% !! | $41.20 | compact or hand off")
+        self.assertEqual(out, "ctx 512k 146% !! | $41.20 | compact or hand off")
+
+    def test_percent_is_of_the_working_limit_on_a_large_window(self):
+        # the context-heat mod's figures: 350k is the point to hand off, ahead of autocompact near 400k
+        self.assertEqual(SL.CONTEXT_LIMIT, 350000)
+        self.assertEqual(self.line(payload(tokens=161000, size=1000000, cost=1)), "ctx 161k 46% | $1.00")
+        self.assertEqual(self.line(payload(tokens=297000, size=1000000, cost=1, sid="b")), "ctx 297k 84% ! | $1.00")
+        self.assertIn("ctx 298k 85% !! |", self.line(payload(tokens=298000, size=1000000, cost=1, sid="c")))
+        self.assertIn("ctx 350k 100% !! |", self.line(payload(tokens=350000, size=1000000, cost=1, sid="d")))
+        self.assertIn("ctx 420k 120% !! |", self.line(payload(tokens=420000, size=1000000, cost=1, sid="e")))
+        # only a percentage of a large window: turned into tokens, then measured against the limit
+        p = {"session_id": "f", "context_window": {"used_percentage": 21, "context_window_size": 1000000}}
+        self.assertEqual(self.line(p), "ctx 210k 60% !")
+        self.assertEqual(SL.context_limit(1000000), 350000)
+        self.assertEqual(SL.context_limit(200000), 200000)
+        self.assertEqual(SL.context_limit(None), 350000)
 
     def test_percent_threshold_on_a_small_window(self):
         self.assertEqual(self.line(payload(tokens=144000, size=200000, cost=1)), "ctx 144k 72% ! | $1.00")
@@ -110,7 +125,7 @@ class RenderTest(Base):
 
     def test_big_numbers(self):
         out = self.line(payload(tokens=1200000, size=2000000, cost=104.4))
-        self.assertTrue(out.startswith("ctx 1.2M 60% !! | $104 |"), out)
+        self.assertTrue(out.startswith("ctx 1.2M 342% !! | $104 |"), out)
 
     def test_config_can_move_a_threshold(self):
         self.set_cfg(ctx_over_tokens=100000)
@@ -118,13 +133,13 @@ class RenderTest(Base):
 
     def test_off_switch_keeps_numbers_drops_coaching(self):
         open(os.path.join(self.home, "off"), "w").close()
-        self.assertEqual(self.line(payload(tokens=512000, size=1000000, cost=41.2)), "ctx 512k 51% | $41.20")
+        self.assertEqual(self.line(payload(tokens=512000, size=1000000, cost=41.2)), "ctx 512k 146% | $41.20")
         self.assertEqual(self.line(payload(tokens=512000, size=1000000, cost=41.2), full=False), "")
 
     def test_segment_is_empty_when_quiet_and_has_no_cost(self):
         self.assertEqual(self.line(payload(), full=False), "")
         seg = self.line(payload(tokens=512000, size=1000000, cost=41.2), full=False)
-        self.assertEqual(seg, "ctx 512k 51% !! | compact or hand off")
+        self.assertEqual(seg, "ctx 512k 146% !! | compact or hand off")
 
 
 class DegradeTest(Base):
@@ -204,8 +219,8 @@ class TurnMultipleTest(Base):
 
     def test_costly_turn_on_a_marked_context_gets_the_action(self):
         for pid, cost in ((None, 0.0), ("p1", 0.4), ("p2", 2.4)):
-            out = self.line(payload(tokens=310000, size=1000000, cost=cost, pid=pid))
-        self.assertEqual(out, "ctx 310k 31% ! | $2.40 | last turn 5x first | compact or hand off")
+            out = self.line(payload(tokens=210000, size=1000000, cost=cost, pid=pid))
+        self.assertEqual(out, "ctx 210k 60% ! | $2.40 | last turn 5x first | compact or hand off")
 
     def test_resumed_session_with_cost_already_has_no_baseline(self):
         out = self.feed([(None, 6.0), ("p1", 6.4), ("p2", 9.0)])
@@ -259,20 +274,20 @@ class TurnMultipleTest(Base):
 
 class CacheColdTest(Base):
     def test_cold_on_a_big_context(self):
-        p = payload(tokens=310000, size=1000000, cost=9.8, cache=cold_cache(72 * 60, resend=312000))
+        p = payload(tokens=210000, size=1000000, cost=9.8, cache=cold_cache(72 * 60, resend=312000))
         self.assertEqual(self.line(p),
-                         "ctx 310k 31% ! | $9.80 | idle 1h12m | cache cold: compact before continuing")
+                         "ctx 210k 60% ! | $9.80 | idle 1h12m | cache cold: compact before continuing")
 
     def test_cold_on_a_small_context_is_quiet(self):
         p = payload(tokens=36000, cache=cold_cache(72 * 60, resend=36000))
         self.assertEqual(self.line(p), "ctx 36k 18% | $0.50")
 
     def test_warm_cache_is_quiet(self):
-        p = payload(tokens=310000, size=1000000, cost=9.8, cache=warm_cache(resend=312000))
-        self.assertEqual(self.line(p), "ctx 310k 31% ! | $9.80")
+        p = payload(tokens=210000, size=1000000, cost=9.8, cache=warm_cache(resend=312000))
+        self.assertEqual(self.line(p), "ctx 210k 60% ! | $9.80")
 
     def test_five_minute_cache(self):
-        p = payload(tokens=310000, size=1000000, cache=cold_cache(7 * 60, ttl="5m"))
+        p = payload(tokens=210000, size=1000000, cache=cold_cache(7 * 60, ttl="5m"))
         self.assertIn("idle 7m | cache cold", self.line(p))
 
     def test_cold_wins_over_context_action(self):
@@ -284,26 +299,26 @@ class CacheColdTest(Base):
     def test_caching_off_or_no_expiry_is_not_cold(self):
         c = cold_cache(4000)
         c["caching_observed"] = False
-        self.assertNotIn("cold", self.line(payload(tokens=310000, size=1000000, cache=c)))
+        self.assertNotIn("cold", self.line(payload(tokens=210000, size=1000000, cache=c)))
         c = cold_cache(4000)
         c["expires_at"] = None
-        self.assertNotIn("cold", self.line(payload(tokens=310000, size=1000000, cache=c, sid="b")))
+        self.assertNotIn("cold", self.line(payload(tokens=210000, size=1000000, cache=c, sid="b")))
 
     def test_older_version_without_prompt_cache_uses_last_seen_time(self):
-        p = payload(tokens=310000, size=1000000, cost=9.8)
-        self.assertEqual(self.line(p, now=NOW), "ctx 310k 31% ! | $9.80")
-        self.assertEqual(self.line(p, now=NOW + 20 * 60), "ctx 310k 31% ! | $9.80")
+        p = payload(tokens=210000, size=1000000, cost=9.8)
+        self.assertEqual(self.line(p, now=NOW), "ctx 210k 60% ! | $9.80")
+        self.assertEqual(self.line(p, now=NOW + 20 * 60), "ctx 210k 60% ! | $9.80")
         self.assertEqual(self.line(p, now=NOW + 90 * 60),
-                         "ctx 310k 31% ! | $9.80 | idle 1h30m | cache cold: compact before continuing")
+                         "ctx 210k 60% ! | $9.80 | idle 1h30m | cache cold: compact before continuing")
         p["cost"]["total_cost_usd"] = 10.5      # the session moved again: no warning after the fact
-        self.assertEqual(self.line(p, now=NOW + 91 * 60), "ctx 310k 31% ! | $10.50")
-        self.assertEqual(self.line(p, now=NOW + 92 * 60), "ctx 310k 31% ! | $10.50")
+        self.assertEqual(self.line(p, now=NOW + 91 * 60), "ctx 210k 60% ! | $10.50")
+        self.assertEqual(self.line(p, now=NOW + 92 * 60), "ctx 210k 60% ! | $10.50")
 
     def test_older_version_reply_after_a_long_break_does_not_warn_late(self):
-        p = payload(tokens=310000, size=1000000, cost=9.8)
+        p = payload(tokens=210000, size=1000000, cost=9.8)
         self.line(p, now=NOW)
         p["cost"]["total_cost_usd"] = 12.0
-        self.assertEqual(self.line(p, now=NOW + 2 * 3600), "ctx 310k 31% ! | $12.00")
+        self.assertEqual(self.line(p, now=NOW + 2 * 3600), "ctx 210k 60% ! | $12.00")
 
     def test_idle_format(self):
         self.assertEqual(SL.fmt_idle(59), "0m")
@@ -317,12 +332,12 @@ class WidthAndColorTest(Base):
 
     def test_parts_drop_in_order(self):
         full = self.line(self.big())
-        self.assertEqual(full, "ctx 600k 60% !! | $41.20 | idle 1h12m | cache cold: compact before continuing")
+        self.assertEqual(full, "ctx 600k 171% !! | $41.20 | idle 1h12m | cache cold: compact before continuing")
         self.assertEqual(self.line(self.big(), width=70),
-                         "ctx 600k 60% !! | $41.20 | cache cold: compact before continuing")
+                         "ctx 600k 171% !! | $41.20 | cache cold: compact before continuing")
         self.assertEqual(self.line(self.big(), width=60),
-                         "ctx 600k 60% !! | cache cold: compact before continuing")
-        self.assertEqual(self.line(self.big(), width=20), "ctx 600k 60% !!")
+                         "ctx 600k 171% !! | cache cold: compact before continuing")
+        self.assertEqual(self.line(self.big(), width=20), "ctx 600k 171% !!")
         self.assertEqual(self.line(self.big(), width=10), "ctx 600...")
         for w in range(1, 90):
             self.assertLessEqual(len(self.line(self.big(), width=w)), w)
@@ -414,7 +429,7 @@ class CliTest(Base):
     def test_width_flag(self):
         p = payload(tokens=600000, size=1000000, cost=41.2)
         proc, _ = run_cli(["--no-color", "--width", "20"], json.dumps(p).encode())
-        self.assertEqual(proc.stdout, b"ctx 600k 60% !!\n")
+        self.assertEqual(proc.stdout, b"ctx 600k 171% !!\n")
 
     def test_never_reads_the_transcript(self):
         p = payload()
@@ -443,7 +458,7 @@ class WrapTest(Base):
         p = payload(tokens=512000, size=1000000, cost=41.2)
         proc, _ = run_cli(["--wrap", "--no-color"], json.dumps(p).encode())
         self.assertEqual(proc.stdout.decode(),
-                         "[Model X] demo | ctx 512k 51% !! | compact or hand off\nline two\n")
+                         "[Model X] demo | ctx 512k 146% !! | compact or hand off\nline two\n")
 
     def test_existing_command_gets_the_same_stdin(self):
         self.set_cfg(wrap_command=self.fake(
@@ -461,7 +476,7 @@ class WrapTest(Base):
         p = payload(tokens=512000, size=1000000)
         proc, _ = run_cli(["--wrap", "--no-color", "--width", "60"], json.dumps(p).encode())
         lines = proc.stdout.decode().split("\n")
-        self.assertEqual(lines[1], "ctx 512k 51% !! | compact or hand off")
+        self.assertEqual(lines[1], "ctx 512k 146% !! | compact or hand off")
         self.assertTrue(lines[0].endswith("\033[0m"))
 
     def test_slow_existing_command_times_out(self):
@@ -469,7 +484,7 @@ class WrapTest(Base):
         p = payload(tokens=512000, size=1000000, cost=41.2)
         proc, took = run_cli(["--wrap", "--no-color"], json.dumps(p).encode())
         self.assertLess(took, 5)
-        self.assertEqual(proc.stdout, b"ctx 512k 51% !! | $41.20 | compact or hand off\n")
+        self.assertEqual(proc.stdout, b"ctx 512k 146% !! | $41.20 | compact or hand off\n")
         self.assertEqual(proc.returncode, 0)
 
     def test_failing_or_missing_command_falls_back_to_the_coach_line(self):
@@ -903,7 +918,7 @@ class SetupTest(Base):
         proc = subprocess.run(command, shell=True, input=json.dumps(p).encode(), stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, env=dict(os.environ, NO_COLOR="1"), timeout=30)
         self.assertEqual((proc.returncode, proc.stderr), (0, b""))
-        self.assertEqual(proc.stdout, b"mine | ctx 512k 51% !! | compact or hand off\n")
+        self.assertEqual(proc.stdout, b"mine | ctx 512k 146% !! | compact or hand off\n")
 
     def test_launcher_finds_a_newer_plugin_version_and_survives_none(self):
         self.assertTrue(SL.install()["ok"])

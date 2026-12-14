@@ -5,12 +5,15 @@ Claude Code runs the status line command after each assistant message, hands it
 JSON on stdin and shows what it prints (https://code.claude.com/docs/en/statusline).
 This script prints one compact line from the documented fields only:
 
-  ctx 182k 18% | $4.21                                      nothing wrong
-  ctx 512k 51% !! | $41.20 | last turn 4.2x first | compact or hand off
-  ctx 310k 31% ! | $9.80 | idle 1h12m | cache cold: compact before continuing
+  ctx 182k 52% | $4.21                                      nothing wrong
+  ctx 312k 89% !! | $41.20 | last turn 4.2x first | compact or hand off
+  ctx 210k 60% ! | $9.80 | idle 1h12m | cache cold: compact before continuing
 
 Thresholds are the coach's own (signals.T), so this line and the Stop-hook
 nudge (nudge.py) agree. Both honour the off switch <coach home>/off.
+
+The percent is the share of the working limit used (CONTEXT_LIMIT, 350k), or
+of the model's window where that is smaller. It passes 100 over the limit.
 
 Render (stdin is the status line JSON):
   python3 coach/statusline.py                 the whole line
@@ -52,6 +55,12 @@ CONFIG_KEY = "statusline"
 WRAP_ENV = "COACH_STATUSLINE_WRAPPED"
 TTL_SECONDS = {"5m": 300, "1h": 3600}
 
+# The working limit a session's context is measured against, here and in the live feed
+# (live.py). It matches the context-heat mod (its LIMIT): 350k is the point to write the
+# handoff, ahead of Claude Code's autocompact near 400k. A model whose window is smaller
+# than this is measured against its own window.
+CONTEXT_LIMIT = 350000
+
 # Used when signals.py cannot be imported. Same numbers as signals.T.
 _FALLBACK_T = {"peak_context": 500000, "idle_context": 200000, "idle_gap_min": 60}
 
@@ -59,7 +68,7 @@ ACTION_CONTEXT = "compact or hand off"
 ACTION_COLD = "cache cold: compact before continuing"
 
 LEGEND = [
-    {"part": "ctx 182k 18%", "meaning": "Tokens in the context window now, and the share of the window used."},
+    {"part": "ctx 182k 52%", "meaning": "Tokens in the context now, and the share used of the 350k working limit (the point to hand off, before autocompact near 400k), or of a smaller window."},
     {"part": "!", "meaning": "Context passed the first threshold: a break now would be costly."},
     {"part": "!!", "meaning": "Context passed the coach's context threshold: every turn re-reads all of it."},
     {"part": "$4.21", "meaning": "Estimated cost of the session so far, at list price."},
@@ -352,8 +361,17 @@ def capture_limits(payload, coach_dir, now):
 
 # ---------- the numbers ----------
 
+def context_limit(window):
+    """What context is measured against: CONTEXT_LIMIT, or the window where that is smaller."""
+    return min(window, CONTEXT_LIMIT) if window and window > 0 else CONTEXT_LIMIT
+
+
 def context_usage(payload):
-    """(tokens or None, percent or None, window size or None) from the documented fields."""
+    """(tokens or None, percent or None, window size or None) from the documented fields.
+
+    The percent is of the working limit (context_limit) when the window is larger than
+    it, and may then pass 100; otherwise it is the share of the window, 100 at most.
+    """
     cw = _dict(payload.get("context_window"))
     size = _num(cw.get("context_window_size"))
     pct = _num(cw.get("used_percentage"))
@@ -376,7 +394,9 @@ def context_usage(payload):
         pct = 100.0 * tokens / size
     if tokens is not None and tokens < 0:
         tokens = None
-    if pct is not None:
+    if size and size > CONTEXT_LIMIT and tokens is not None:
+        pct = 100.0 * tokens / CONTEXT_LIMIT
+    elif pct is not None:
         pct = max(0.0, min(100.0, pct))
     return tokens, pct, size
 
@@ -1162,9 +1182,9 @@ def page_data(settings_path=None, coach_dir=None):
         "coach_off": s["coach_off"],
         "legend": [{"part": esc(r["part"]), "meaning": esc(r["meaning"])} for r in LEGEND],
         "thresholds": [
-            {"name": esc("Context marker !"), "value": esc("%s tokens or %d%% of the window" % (
+            {"name": esc("Context marker !"), "value": esc("%s tokens or %d%% of the working limit" % (
                 fmt_tokens(T["ctx_warn_tokens"]), T["ctx_warn_pct"]))},
-            {"name": esc("Context marker !!"), "value": esc("%s tokens or %d%% of the window" % (
+            {"name": esc("Context marker !!"), "value": esc("%s tokens or %d%% of the working limit" % (
                 fmt_tokens(T["ctx_over_tokens"]), T["ctx_over_pct"]))},
             {"name": esc("Costly turn"), "value": esc("%gx the first turn, and at least %s" % (
                 T["turn_multiple"], fmt_cost(T["turn_floor_usd"])))},
