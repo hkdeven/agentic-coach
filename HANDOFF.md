@@ -7,6 +7,8 @@ Branch `fix/context-limit-350k` (worktree `~/Code/Personal/agentic-coach-wt/cont
 - Fix: one constant, `CONTEXT_LIMIT = 350000` in `coach/statusline.py`. The live feed's `context_pct` and `context_left_tokens` (`coach/live.py`, `running`) and the status line's percent use it where the model's window is larger; a 200k-window model keeps its window. The percent passes 100 over the limit; tokens left stop at 0. Level thresholds unchanged (warn 200k or 70%, crit 85%), so crit starts near 298k and always holds at 350k.
 - Feed `version` and `CACHE_VERSION` not bumped: same fields, and running rows are never cached. No Swift change.
 - Until 1.8.1 is merged and the plugin updated, the installed menu bar app and page keep the old figures: the once-a-minute feed runs the installed 1.8.0 code.
+- PR: https://github.com/hkdeven/agentic-coach/pull/15 (commit 54213c2). Menu bar app rebuilt from this worktree and installed at `~/Applications/AgenticCoach.app` (bundle 1.6.0, built Dec 14 14:07; the one before was 0.1.0 from Nov 23).
+- Verification (Dec 14). Ran: `python3 -m unittest discover -s tests` (exit 0, 826 tests, 3 new); `swift test --package-path menubar` (exit 0, 52 + 14 tests). Exercised: the worktree's `live.py show` on the real transcripts with a scratch coach home (four running sessions: 76%, 78%, 35%, 49% where the installed feed read 26%, 27%, 12%, 17%). Review: 1 subagent, 1 round, fixed 0, dismissed 6 (reasons in the PR). Not verified: the panel and page drawn with the new figures; the status line in a real terminal session.
 - Not changed: the recap's `peak_context` finding (500k, `coach/signals.py`), which autocompact near 400k now keeps most sessions under. Worth a decision.
 
 ## 2026-12-04: 1.8.0 release, split pins and new projects pooled
