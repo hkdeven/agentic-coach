@@ -38,6 +38,27 @@ def site_file():
     return os.path.join(coach_home(), "site", "index.html")
 
 
+def valid_publish_dir(path):
+    """A folder the page may be published from: absolute, already there, and outside
+    the Claude Code folder, whose files Claude Code refuses to send to a connector."""
+    if not isinstance(path, str) or "\0" in path or not os.path.isabs(path):
+        return False
+    real = os.path.realpath(path)
+    if not os.path.isdir(real):
+        return False
+    for own in (claude_dir(), coach_home()):
+        own = os.path.realpath(own)
+        if real == own or real.startswith(own.rstrip(os.sep) + os.sep):
+            return False
+    return True
+
+
+def publish_file(cfg=None):
+    """The page file a recap publishes: the copy in the person's publish_dir, else site_file()."""
+    folder = (load_config() if cfg is None else cfg).get("publish_dir")
+    return os.path.join(folder, "index.html") if folder else site_file()
+
+
 def config_file():
     """Per-person settings: <coach home>/config.json. Absent means all defaults."""
     return os.path.join(coach_home(), "config.json")
@@ -188,7 +209,8 @@ def load_config():
     broken file is all defaults.
 
     page_url: the person's own private page link, set only when they chose to
-    publish the page. notify: send one push notification per run, default off.
+    publish the page. publish_dir: a folder outside ~/.claude that gets a copy of
+    the page to publish from, or None. notify: send one push notification per run, default off.
     projects: the person's own project rules, a list of
     {"name": "...", "match": ["substring or glob", ...], "content": ["word", ...]},
     in order of precedence; see projects.py. catch_all_project: the project
@@ -210,7 +232,7 @@ def load_config():
     display_name: the name shown in the page title and header, default
     "Agentic Coach". A value that is not usable text falls back to the default.
     """
-    cfg = {"page_url": None, "notify": False, "projects": [], "session_projects": {},
+    cfg = {"page_url": None, "publish_dir": None, "notify": False, "projects": [], "session_projects": {},
            "exclude": [], "evidence_on_page": True, "evidence_on_page_set": False,
            "only_account": None, "unknown_account": "include", "exclude_dates": [],
            "other_project": None, "catch_all_project": None,
@@ -230,6 +252,8 @@ def load_config():
         return cfg
     if valid_page_url(raw.get("page_url")):
         cfg["page_url"] = raw["page_url"]
+    if valid_publish_dir(raw.get("publish_dir")):
+        cfg["publish_dir"] = raw["publish_dir"]
     cfg["notify"] = raw.get("notify") is True
     for rule in raw.get("projects") if isinstance(raw.get("projects"), list) else []:
         if isinstance(rule, dict) and isinstance(rule.get("name"), str) and rule["name"].strip():

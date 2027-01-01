@@ -4,6 +4,8 @@
   python3 coach/config.py show
   python3 coach/config.py set page_url https://claude.ai/...   the person's own page link
   python3 coach/config.py unset page_url                       stop publishing
+  python3 coach/config.py set publish_dir <folder>             publish from a copy in this folder
+  python3 coach/config.py unset publish_dir
   python3 coach/config.py set notify true|false                push notification per run
   python3 coach/config.py set evidence_on_page true|false      session excerpts on the page
   python3 coach/config.py unset evidence_on_page               back to the default (off once published)
@@ -46,6 +48,7 @@ if HERE not in sys.path:
 import common as C  # noqa: E402
 
 USAGE = ("use: show | set page_url <https://claude.ai/... link> | unset page_url | "
+         "set publish_dir <folder outside the Claude folder> | unset publish_dir | "
          "set notify true|false | set evidence_on_page true|false | unset evidence_on_page | "
          "set session_project <id> <name> | unset session_project <id> | "
          "add exclude <text> | remove exclude <text> | set only_account <short id>|current | "
@@ -91,6 +94,13 @@ def change(words):
         raw["page_url"] = words[2]
     elif words == ["unset", "page_url"]:
         raw.pop("page_url", None)
+    elif len(words) >= 3 and words[:2] == ["set", "publish_dir"]:
+        folder = os.path.abspath(os.path.expanduser(" ".join(words[2:])))
+        if not C.valid_publish_dir(folder):
+            return "not an existing folder outside the Claude folder: %s" % folder
+        raw["publish_dir"] = folder
+    elif words == ["unset", "publish_dir"]:
+        raw.pop("publish_dir", None)
     elif len(words) == 3 and words[:2] == ["set", "notify"] and words[2] in ("true", "false"):
         raw["notify"] = words[2] == "true"
     elif (len(words) == 3 and words[:2] == ["set", "evidence_on_page"]

@@ -88,7 +88,7 @@ The plan printed by `recap.py` names every file and script used below. `FT` stan
 
 9. **Record the advice.** Run `FT record --report <the plan's report> --key 1=<key> ...` with the keys from step 3, as `followthrough.md` step 4 says.
 
-10. **Rebuild the coach page** as "After the report" in `SKILL.md` says, with the `page_build` arguments from the plan. Then, only if the plan's `page_url` is set, publish it to that existing link exactly as that section says: Artifact `read` of the url first, then publish `page_file` with the same `url`, never without the `url`, no `icon`, no `title`. If publishing fails, say so in your reply and carry on.
+10. **Rebuild the coach page** as "After the report" in `SKILL.md` says, with the `page_build` arguments from the plan. Then, only if the plan's `page_url` is set, publish it to that existing link exactly as that section says: Artifact `read` of the url first, then publish `publish_file` with the same `url`, never without the `url`, no `icon`, no `title`. If publishing fails, say so in your reply and carry on.
 
 11. **Notify, only if the plan's `notify` is true.** One push notification, one line under 200 characters, no markdown: `Coach weekly review ready: N proposals waiting for your yes.` If the week was clean, send nothing.
 

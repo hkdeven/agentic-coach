@@ -306,6 +306,7 @@ def build(words, today=None, projects_dir=None, root=None, unattended=False):
     out.update(cost_plan(mode, first, end, digest, projects_dir))
     cfg = C.load_config()
     out["page_file"] = C.site_file()
+    out["publish_file"] = C.publish_file(cfg)               # the file to publish, when page_url is set
     out["page_build"] = [os.path.join(HERE, "build_site.py")] + (["--card"] if mode == "daily" else [])
     out["page_url"] = cfg["page_url"]                       # None: do not publish
     # notify for the runs a schedule makes (yesterday, the week), not for a look back

@@ -425,6 +425,7 @@ def check(claude=None):
     cfg = C.load_config()
     out["page"] = {"file": C.site_file(), "built": os.path.isfile(C.site_file()),
                    "published": bool(cfg["page_url"]), "page_url": cfg["page_url"],
+                   "publish_file": C.publish_file(cfg),
                    "notify": cfg["notify"], "config_file": C.config_file()}
     led, existed = L.load()
     filt = led.get("filter") or {}
