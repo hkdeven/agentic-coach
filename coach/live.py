@@ -52,8 +52,10 @@ Rules:
   null where a step has nothing to measure. More than 12 steps are put into
   12 groups of neighbouring steps, each worked out from its own totals.
 - A subagent's transcript is read as turns of its own, so the work an agent
-  did is filed under what it did, not under Delegation. Delegation is the cost
-  of the main session's turns that started agents.
+  did is filed under what it did. A turn that started agents (briefing them,
+  waiting, reading what came back) is filed under what the session's agents did
+  that day, in proportion to their work; with no agent work that day, by the
+  session's agents on any day; with none at all, by the turn's own tools and prompt.
 - All time starts on the first day the coach has anything for: the ledger's
   first day when the ledger is in use, else the first day still in the cache,
   and never more than ten years back.
@@ -317,6 +319,12 @@ def _is_denial(d, block):
     return C.result_head(block.get("content")).startswith(_DENIAL_HEADS)
 
 
+AGENTS = "agents:"           # marks the activity of a turn that started agents, in the cache only
+# What such a turn was filed under before 1.9.0. Read as it is: a rebuilt cache would
+# lose the sessions whose transcripts are gone.
+OLD_AGENTS = "Delegation"
+
+
 def _act_row(agg, day, cat):
     return agg["act"].setdefault(day, {}).setdefault(
         cat, {"m": {}, "turns": 0, "edit": 0, "clean": 0})
@@ -327,6 +335,8 @@ def close_turn(agg, turn):
     if not turn or not turn.get("msgs"):
         return
     cat = A.classify(turn["kinds"], turn["flags"])
+    if A.AGENT in turn["kinds"] and A.PLAN not in turn["kinds"]:
+        cat = AGENTS + cat                  # add_up files it under what the agents did
     for day, models in turn["tok"].items():
         _merge(_act_row(agg, day, cat)["m"], models)
     row = _act_row(agg, turn["day"], cat)
@@ -959,11 +969,51 @@ def _merge_mod(dst, src):
                 got[i] += trio[i]
 
 
+def _work(models):
+    """The size of some work in one number, the same for every model: tokens weighted
+    by kind, roughly as prices do. An unpriced model's work counts too."""
+    return sum(c[0] + 5 * c[1] + 0.1 * c[2] + 1.25 * c[3] + 2 * c[4] for c in models.values())
+
+
+def _add_act(tot, day, cat, models, row=None):
+    into = tot.act.setdefault(day, {}).setdefault(cat, {"m": {}, "turns": 0, "edit": 0, "clean": 0})
+    _merge(into["m"], models)
+    for k in ("turns", "edit", "clean") if row else ():
+        into[k] += row[k]
+
+
+def _file_agent_turns(tot, started, did):
+    """File the turns that started agents under what the agents did.
+
+    started: [(session id, day, the turn's own activity, its row)].
+    did: {session id: {day: {activity: size}}}, the agents' own work. The cost is
+    shared out by size. Turn counts stay whole: they go to the largest activity."""
+    for sid, day, own, row in started:
+        days = did.get(sid) or {}
+        mix = days.get(day)
+        if not mix:
+            mix = {}
+            for part in days.values():
+                for cat, size in part.items():
+                    mix[cat] = mix.get(cat, 0) + size
+        if not any(mix.values()):
+            mix = {own: 1}
+        parts = {}
+        for key, counts in row["m"].items():
+            for i, n in enumerate(counts):
+                for cat, n_part in A.spread(n, mix).items():
+                    parts.setdefault(cat, {}).setdefault(key, [0] * P.N)[i] = n_part
+        for cat, models in parts.items():
+            _add_act(tot, day, cat, models)
+        _add_act(tot, day, max(sorted(mix), key=lambda c: mix[c]), {}, row)
+
+
 def add_up(cache, scope=None):
     scope = scope or SC.Scope()
     tot = Totals()
     files = cache.get("files") or {}
     other = {}
+    started, did = [], {}           # see _file_agent_turns
     day_of = C.day_lookup()
 
     def out(sid, day):
@@ -1036,11 +1086,15 @@ def add_up(cache, scope=None):
             if hidden_day(day):
                 continue
             for cat, row in cats.items():
-                into = tot.act.setdefault(day, {}).setdefault(
-                    cat, {"m": {}, "turns": 0, "edit": 0, "clean": 0})
-                _merge(into["m"], row["m"])
-                for k in ("turns", "edit", "clean"):
-                    into[k] += row[k]
+                if cat == OLD_AGENTS:
+                    cat = AGENTS + "General"
+                if cat.startswith(AGENTS):
+                    started.append((sid, day, cat[len(AGENTS):], row))
+                    continue
+                _add_act(tot, day, cat, row["m"], row)
+                if e.get("sub"):
+                    mix = did.setdefault(sid, {}).setdefault(day, {})
+                    mix[cat] = mix.get(cat, 0) + _work(row["m"])
         for day, servers in agg["mcp"].items():
             if hidden_day(day):
                 continue
@@ -1059,6 +1113,7 @@ def add_up(cache, scope=None):
                     day = day_of(r["t"]) if isinstance(r["t"], str) else None
                     if day is not None and not hidden_day(day):
                         into.append((day, r))
+    _file_agent_turns(tot, started, did)
     return tot
 
 

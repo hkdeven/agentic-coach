@@ -1827,7 +1827,7 @@ def model_rows():
         # its calls are counted from Nov 9 only: the average per call is the feed's, from those days
         {"name": "Claude Opus 5.5", "usd": 2401.40, "share": 0.32, "first_try": 0.88, "edit_turns": 120,
          "tool_calls": 1000, "tool_errors": 20, "error_rate": None, "redone_edits": 9, "corrections": 17,
-         "where_most": "Delegation", "where": [],
+         "where_most": "Coding", "where": [],
          "tokens": 2900000000,
          "token_split": {"input": 29000000, "output": 58000000, "cache_read": 2610000000,
                          "cache_write": 203000000},

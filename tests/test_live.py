@@ -116,19 +116,25 @@ class Home(unittest.TestCase):
 # ---------- activity.py ----------
 
 class ActivityRules(unittest.TestCase):
-    def test_thirteen_types(self):
-        self.assertEqual(len(A.CATEGORIES), 13)
+    def test_twelve_types(self):
+        self.assertEqual(len(A.CATEGORIES), 12)
         self.assertEqual(set(A.CATEGORIES), set([
             "Coding", "Debugging", "Feature Dev", "Refactoring", "Testing", "Exploration",
-            "Planning", "Delegation", "Git Ops", "Build/Deploy", "Brainstorming", "Conversation",
+            "Planning", "Git Ops", "Build/Deploy", "Brainstorming", "Conversation",
             "General"]))
 
     def test_plan_mode_wins(self):
         self.assertEqual(A.classify(["EnterPlanMode", "Agent", "Edit"], "fix the bug"), "Planning")
 
-    def test_agent_is_delegation(self):
-        self.assertEqual(A.classify(["Agent", "Edit", "Bash"], "add a page"), "Delegation")
-        self.assertEqual(A.classify(["Task"], ""), "Delegation")
+    def test_starting_an_agent_is_not_an_activity(self):
+        self.assertEqual(A.classify(["Agent", "Edit", "Bash"], "add a page"), "Feature Dev")
+        self.assertEqual(A.classify(["Agent", "Read"], "go"), "Exploration")
+        self.assertEqual(A.classify(["Task"], ""), "Conversation")
+
+    def test_spread_keeps_the_total(self):
+        self.assertEqual(A.spread(10, {"a": 1, "b": 2}), {"a": 3, "b": 7})
+        self.assertEqual(A.spread(0, {"a": 1}), {})
+        self.assertEqual(A.spread(5, {"a": 0}), {})
 
     def test_shell_without_edits_reads_the_prompt(self):
         self.assertEqual(A.classify(["Bash"], "run the test suite"), "Testing")
@@ -376,9 +382,52 @@ class Counting(Home):
         t = self.feed()["periods"]["today"]
         self.assertEqual((t["sessions"], t["calls"], t["tokens"]), (1, 2, 400))
         names = dict((a["name"], a) for a in t["activities"])
-        self.assertEqual(sorted(names), ["Delegation", "Feature Dev"])   # the agent's work is filed as what it did
-        self.assertEqual(names["Feature Dev"]["first_try"], 1.0)
-        self.assertIsNone(names["Delegation"]["first_try"])
+        self.assertEqual(sorted(names), ["Feature Dev"])    # the turn that started the agent too
+        self.assertEqual((names["Feature Dev"]["first_try"], names["Feature Dev"]["turns"]), (1.0, 2))
+
+    def agents_turn(self, day, prompt="go"):
+        self.transcript("s1", [user(prompt, at(day, 9)),
+                               asst("msg_a1", at(day, 9, 1), usage(4000, 4000, 0, 0),
+                                    tools=[("Agent", {"prompt": "x"})])])
+
+    def agent(self, name, prompt, tool, day, size):
+        self.transcript("s1", [user(prompt, at(day, 9, 2), isSidechain=True),
+                               asst("msg_" + name, at(day, 9, 3), usage(size, size, 0, 0),
+                                    tools=[(tool, {"file_path": "a.py"})], isSidechain=True)],
+                        sub="agent-" + name)
+
+    def test_a_turn_that_started_agents_is_shared_out_by_their_work(self):
+        self.agents_turn(TODAY)
+        self.agent("one", "add the page", "Edit", TODAY, 3000)
+        self.agent("two", "look", "Read", TODAY, 1000)
+        t = self.feed()["periods"]["today"]
+        rows = dict((a["name"], a) for a in t["activities"])
+        self.assertEqual(sorted(rows), ["Exploration", "Feature Dev"])
+        self.assertAlmostEqual(rows["Feature Dev"]["share"], 0.75, places=3)
+        self.assertEqual((rows["Feature Dev"]["turns"], rows["Exploration"]["turns"]), (2, 1))
+        self.assertAlmostEqual(sum(r["usd"] for r in rows.values()), t["cost_usd"], places=1)
+
+    def test_an_older_cache_is_read_without_a_rebuild(self):
+        self.agents_turn(TODAY)
+        self.transcript("s1", [user("thanks", at(TODAY, 9, 5))], append=True)     # closes the turn
+        self.agent("one", "add the page", "Edit", TODAY, 1000)
+        self.feed()
+        with open(LV.cache_file()) as fh:
+            text = fh.read()
+        self.assertIn('"agents:Conversation"', text)
+        with open(LV.cache_file(), "w") as fh:
+            fh.write(text.replace('"agents:Conversation"', '"Delegation"'))
+        st = {}
+        rows = self.feed(stats=st)["periods"]["today"]["activities"]
+        self.assertEqual((st["read"], [r["name"] for r in rows]), (0, ["Feature Dev"]))
+
+    def test_agents_of_another_day_then_the_turn_itself(self):
+        self.agents_turn(TODAY)                 # no agent work on disk: its own tools and prompt
+        names = [a["name"] for a in self.feed()["periods"]["today"]["activities"]]
+        self.assertEqual(names, ["Conversation"])
+        self.agent("one", "add the page", "Edit", "2026-11-22", 1000)
+        names = [a["name"] for a in self.feed()["periods"]["today"]["activities"]]
+        self.assertEqual(names, ["Feature Dev"])
 
     def test_cache_hit_rate(self):
         self.assertEqual(LV.cache_hit_rate([40, 999, 960, 0, 0]), 0.96)
@@ -506,7 +555,7 @@ class Activities(Home):
                              tools=[(tool, {})] if tool else ()))
         self.transcript("s1", recs)
         rows = self.feed()["periods"]["today"]["activities"]
-        self.assertEqual(len(rows), 13)
+        self.assertEqual(len(rows), 12)         # the turn with only an agent is read from its prompt
         self.assertEqual(set(r["name"] for r in rows), set(A.CATEGORIES))
         self.assertEqual([r["usd"] for r in rows], sorted((r["usd"] for r in rows), reverse=True))
         self.assertAlmostEqual(sum(r["share"] for r in rows), 1.0, places=3)

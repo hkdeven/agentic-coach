@@ -2,7 +2,7 @@
 """What kind of work a turn was, worked out from its tools and its prompt. No model call.
 
 A turn is one prompt and everything Claude did until the next prompt. Each
-turn gets exactly one of thirteen activity types (CATEGORIES). The rules are
+turn gets exactly one of twelve activity types (CATEGORIES). The rules are
 those of the open-source CodeBurn project (MIT licence,
 https://github.com/getagentseal/codeburn, src/classifier.ts and
 src/bash-utils.ts), written again here in Python; no CodeBurn code is copied.
@@ -11,7 +11,9 @@ Credit for the rule set goes to the CodeBurn authors.
 The rules, in order:
   1. Tools decide first.
      a. EnterPlanMode was called: Planning.
-     b. An agent was started (Agent or Task): Delegation.
+     b. Starting an agent (Agent or Task) is not an activity of its own: the
+        turn is read from its other tools and its prompt, and live.py then
+        files its cost under what the agents did (spread).
      c. A shell command ran and nothing was edited: Testing, Git Ops or
         Build/Deploy when the prompt names tests, a git command, or a build or
         install command.
@@ -47,7 +49,7 @@ import os
 import re
 
 CATEGORIES = ("Coding", "Debugging", "Feature Dev", "Refactoring", "Testing", "Exploration",
-              "Planning", "Delegation", "Git Ops", "Build/Deploy", "Brainstorming",
+              "Planning", "Git Ops", "Build/Deploy", "Brainstorming",
               "Conversation", "General")
 
 _I = re.I
@@ -167,8 +169,6 @@ def _by_tools(kinds, f):
         return None
     if PLAN in kinds:
         return "Planning"
-    if AGENT in kinds:
-        return "Delegation"
     edits, reads, bash = EDIT in kinds, READ in kinds, BASH in kinds
     if bash and not edits:
         if f["test"]:
@@ -227,6 +227,17 @@ def classify(kinds, flags):
     if cat == "Exploration" and not f["research"] and f["debug"] >= 0:
         return "Debugging"
     return cat
+
+
+def spread(total, weights):
+    """A whole number shared out by weight: {name: part}. The parts add up to total."""
+    whole = sum(weights.values())
+    if total <= 0 or whole <= 0:
+        return {}
+    out = dict((k, int(total * w / whole)) for k, w in weights.items())
+    top = max(sorted(weights), key=lambda k: weights[k])
+    out[top] += total - sum(out.values())
+    return out
 
 
 # ---------- shell commands that only read ----------

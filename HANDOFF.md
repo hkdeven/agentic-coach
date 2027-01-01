@@ -1,5 +1,13 @@
 # agentic-coach handoff
 
+## 2027-01-01: 1.9.0, no "Delegation" activity, agent turns filed by the agents' work
+
+Branch `feat/agent-work-activity` (worktree `~/Code/Personal/agentic-coach-wt/page-dir`), committed, not pushed, not live.
+- Asked by Deven: "Delegation" said nothing about the work. It was the whole cost of every main-session turn that started an agent (59% of the last 30 days); the agents' own transcripts were already filed by what they did.
+- Now: such a turn's cost is shared over the activities of the session's agents that day, by the size of their work; other days' agents, then the turn's own tools and prompt, are the fallbacks. Its turn count goes to the largest activity. 12 types instead of 13. Code: `_file_agent_turns` in `coach/live.py`, `spread` in `coach/activity.py`.
+- `CACHE_VERSION` stays 9 on purpose: a rebuild would lose sessions whose transcripts are gone (one of 28 December, $9.81). Old "Delegation" rows in the cache are read as agent turns.
+- Verification: all 17 test files pass (test_live and test_site again after the last edit). Real data, 30 days: cost and turns unchanged ($8,073.65, 2,934); Feature Dev 14% to 39%, Testing 7% to 20%, Debugging 5% to 15%, Exploration 5% to 12%. Not verified: the menu bar app and the page drawn with it. The mockups in docs/ and menubar/ still show the old type.
+
 ## 2027-01-01: 1.8.2, the page can be published from a folder outside ~/.claude
 
 Branch `fix/page-dir` (worktree `~/Code/Personal/agentic-coach-wt/page-dir`), merged in PR 16 (dfaaf32) and installed on the Mac mini on 2027-01-01.
