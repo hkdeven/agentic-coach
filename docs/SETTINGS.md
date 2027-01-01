@@ -15,6 +15,14 @@ By default the coach page is only a local file, `~/.claude/coach/site/index.html
 3. Claude first asks "Show short excerpts of your sessions under each item on the published page? Whoever can open the page can read them." They stay off unless you answer `yes`.
 4. Claude publishes the page, shows you its link, and saves the link in `~/.claude/coach/config.json`. From then on every recap updates that same page and ends its reply with the link.
 
+If publishing is refused with "only files this session is allowed to read can be attached", the page sits inside `~/.claude`, and Claude Code does not send files from there. Name a folder outside it, one the coach's scheduled runs work in; each build then also writes the page there, and recaps publish that copy:
+
+```bash
+python3 <plugin>/coach/config.py set publish_dir ~/Code/my-coach/site
+```
+
+In a git repository, add that folder to `.gitignore`: the page holds your usage data.
+
 ### Turn on notifications (optional)
 
 1. In Claude Code, type `/agentic-coach:coach setup` and press Enter.
@@ -242,6 +250,7 @@ Every key `config.json` can hold, all optional:
 |---|---|
 | `page_url` | the link of your own published page |
 | `notify` | `true` sends one push notification per recap |
+| `publish_dir` | a folder outside `~/.claude` that gets a copy of the page to publish from |
 | `evidence_on_page` | `true` or `false`: session excerpts on the page (default: on for a local page, off for a published one) |
 | `projects` | your own project rules |
 | `session_projects` | pin a session to a project by id, or split it over projects by weight (`{"DMS": 1, "A360": 2}`) |

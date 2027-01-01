@@ -4915,19 +4915,24 @@ def main(argv=None):
     ap.add_argument("--card", action="store_true",
                     help="also print one JSON line with the latest daily's top items")
     args = ap.parse_args(argv)
-    if C.load_config().get("damaged"):
+    cfg = C.load_config()
+    if cfg.get("damaged"):
         # never rebuild (or let a recap publish) a page when the rules for what
         # to leave out cannot be read; the page already on disk is left as it is
         sys.stderr.write("coach: %s\n" % C.config_problem())
         return 2
     page, card_data = build_page(args.reports_dir, args.projects_dir, args.today, not args.no_trends,
                                  args.ledger)
-    out_dir = os.path.dirname(os.path.abspath(args.out))
-    if not os.path.isdir(out_dir):
-        os.makedirs(out_dir)
-    with open(args.out, "w", encoding="utf-8") as fh:
-        fh.write(page)
-    sys.stderr.write("wrote %s: %d bytes\n" % (args.out, len(page.encode("utf-8"))))
+    outs = [args.out]
+    if os.path.abspath(args.out) == os.path.abspath(C.site_file()) and cfg["publish_dir"]:
+        outs.append(C.publish_file(cfg))         # the copy a recap publishes
+    for out in outs:
+        out_dir = os.path.dirname(os.path.abspath(out))
+        if not os.path.isdir(out_dir):
+            os.makedirs(out_dir)
+        with open(out, "w", encoding="utf-8") as fh:
+            fh.write(page)
+        sys.stderr.write("wrote %s: %d bytes\n" % (out, len(page.encode("utf-8"))))
     if args.card:
         sys.stdout.write(json.dumps(card_data, separators=(",", ":"), ensure_ascii=True) + "\n")
     return 0

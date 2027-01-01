@@ -57,7 +57,7 @@ The plan printed by `recap.py` names every file and script used below. `FT` stan
 
 8. **Rebuild the coach page** as "After the report" in `SKILL.md` says, with the `page_build` arguments from the plan (they include `--card` for a daily run). It writes the page file and prints one JSON line with the latest daily's `items`.
 
-9. **Publish, only if the plan's `page_url` is set**, to that existing link exactly as "After the report" says: Artifact `read` of the url first, then publish `page_file` with the same `url`, never without the `url`, no `icon`, no `title`. If publishing fails, say so in your reply and carry on. If `page_url` is null, skip this step.
+9. **Publish, only if the plan's `page_url` is set**, to that existing link exactly as "After the report" says: Artifact `read` of the url first, then publish `publish_file` with the same `url`, never without the `url`, no `icon`, no `title`. If publishing fails, say so in your reply and carry on. If `page_url` is null, skip this step.
 
 10. **Notify, only if the plan's `notify` is true.** One push notification, one line under 200 characters, no markdown: `Coach: N tips ready. Top: ` followed by the first item's Do instead line, shortened to fit. If nothing was notable, send nothing.
 

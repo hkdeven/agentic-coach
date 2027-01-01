@@ -386,7 +386,7 @@ class ConfigTest(unittest.TestCase):
 
     @staticmethod
     def cfg(**kw):
-        out = {"page_url": None, "notify": False, "projects": [], "session_projects": {},
+        out = {"page_url": None, "publish_dir": None, "notify": False, "projects": [], "session_projects": {},
                "exclude": [], "evidence_on_page": True, "evidence_on_page_set": False,
                "only_account": None, "unknown_account": "include", "exclude_dates": [],
                "other_project": None, "catch_all_project": None,
@@ -455,6 +455,34 @@ class ConfigTest(unittest.TestCase):
         self.assertTrue(os.path.isfile(common.site_file()))
         self.assertTrue(common.site_file().startswith(self.tmp))
         self.assertFalse(os.path.exists(os.path.join(ROOT, "site")))
+
+    def test_publish_dir_gets_a_copy_and_the_plan_names_it(self):
+        folder = os.path.join(self.tmp, "my pages")
+        self.assertTrue(config.change(["set", "publish_dir", folder]))       # not there yet
+        os.makedirs(folder)
+        self.assertIsNone(config.change(["set", "publish_dir", folder]))
+        out = recap.build([], today=self.today, projects_dir=self.projects)
+        self.assertEqual(out["page_file"], common.site_file())
+        self.assertEqual(out["publish_file"], os.path.join(folder, "index.html"))
+        self.assertEqual(build_site.main(["--projects-dir", self.projects, "--no-trends"]), 0)
+        with open(out["page_file"]) as a, open(out["publish_file"]) as b:
+            self.assertEqual(a.read(), b.read())
+        os.remove(out["publish_file"])                  # another --out writes that file only
+        other = os.path.join(self.tmp, "other.html")
+        self.assertEqual(build_site.main(["--projects-dir", self.projects, "--no-trends", "--out", other]), 0)
+        self.assertFalse(os.path.exists(out["publish_file"]))
+        self.assertIsNone(config.change(["unset", "publish_dir"]))
+        self.assertEqual(common.publish_file(), common.site_file())
+
+    def test_publish_dir_inside_the_claude_folder_is_refused(self):
+        inside = os.path.join(common.coach_home(), "site")
+        os.makedirs(inside)
+        link = os.path.join(self.tmp, "link")
+        os.symlink(inside, link)
+        for bad in (inside, common.coach_home(), link):
+            self.assertTrue(config.change(["set", "publish_dir", bad]), bad)
+        self.assertFalse(common.valid_publish_dir("relative/folder"))
+        self.assertIsNone(common.load_config()["publish_dir"])
 
 
 class SetupCheckTest(unittest.TestCase):
