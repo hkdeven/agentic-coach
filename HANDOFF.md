@@ -2,11 +2,11 @@
 
 ## 2027-01-01: 1.8.2, the page can be published from a folder outside ~/.claude
 
-Branch `fix/page-dir` (worktree `~/Code/Personal/agentic-coach-wt/page-dir`), committed, not pushed, not live.
+Branch `fix/page-dir` (worktree `~/Code/Personal/agentic-coach-wt/page-dir`), merged in PR 16 (dfaaf32) and installed on the Mac mini on 2027-01-01.
 - Bug: every recap publish from `~/.claude/coach/site` was refused since 14 December. The Artifact tool was replaced by the `claude-artifacts` connector, whose `publish_files` takes no file from inside `~/.claude`; adding the folder to the session or to `additionalDirectories` does not change that. Runs that did publish had copied the page to their scratch folder.
 - Fix: optional `publish_dir` in config.json (`config.py set publish_dir <folder>`). The build writes the page there too, the plan names it as `publish_file`, and the skill publishes that file. The local page stays where the menu bar app opens it. Folders inside `~/.claude` are refused.
 - Verification: all 17 test files pass (2 new tests). The new build wrote both files, identical; a page built in `~/Code/Personal/claude-coach/site` was accepted by `publish_files`. Not verified: a scheduled recap on 1.8.2 end to end.
-- Deven's `publish_dir` is already set to `~/Code/Personal/claude-coach/site`; 1.8.1 ignores it, so scheduled publishes keep failing until 1.8.2 is installed.
+- Deven's `publish_dir` is already set to `~/Code/Personal/claude-coach/site`; the installed 1.8.2 names that file as the one to publish. Open: confirm the 09:30 run on 2027-01-02 updates the online page.
 
 ## 2026-12-14: 1.8.1, context measured against 350k, not the 1M window
 
